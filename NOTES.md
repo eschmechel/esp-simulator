@@ -291,7 +291,7 @@ shorter and better than either pretrained agent of that seed. I have not looked 
 1. Did your pure-cheater pretraining ever collapse, or need settings beyond App. B? Both seeds here collapsed at
    about 50M steps with 8,192 samples per update.
 2. Are the pretrained checkpoints (honest, pure cheater, detector) available?
-3. Are App. B's "about 2.5 days" (pretraining) and "about 3 days" (adversarial) per run, or for all runs together?
+3. Are App. B's "about 2.5 days" (pretraining) and "approximately 3 days" (adversarial) per run, or for all runs together?
 4. What licence applies to the code? The repository has no LICENSE file.
 5. For Fig. 4, which games are the metrics computed on (split and number), and are the error bars the standard
    deviation over the three seeds?
