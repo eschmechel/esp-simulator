@@ -175,6 +175,11 @@ Against the pure cheater, test split:
 | Seed 1, epoch 99 | 0.859 | 0.881 | 2.186 |
 | Paper (Table 1) | 0.772 ± 0.012 | 0.810 ± 0.011 | |
 
+Caveat on the seed 1 rows: its test losses agree with its validation losses to about 0.0001 (0.393514 vs 0.393644
+at epoch 8, 2.186178 vs 2.186266 at epoch 99), while seed 0's differ by 0.026 to 0.135. The seed 1 test evaluation may
+have run on the validation games. The logs don't record which data files were used, so this is unconfirmed. Rerunning
+`evaluate_classifier.py` on both splits would settle it.
+
 Here the detector separates the pure cheater from the honest agent more easily than in the paper. The two agents here
 also differ more: 78–106 vs 148–150 steps, against 45.7 vs 62.1 in the paper. That is a plausible reason, but I have
 not tested it.
