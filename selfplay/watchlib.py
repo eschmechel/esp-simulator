@@ -240,14 +240,38 @@ def step(state: dict, cfg: dict, ops) -> None:
         if billed is not None and billed >= max(sp["billed"] or 0.0, 0.8 * bud["spent_at_start"]):
             # Modal's own figure wins over the running estimate. It can trail by a few minutes.
             sp.update(billed=round(billed, 3), billed_t=now, est=billed + bud["lag_usd"])
-    if sp["est"] >= bud["cap_usd"] and not state.get("over_budget"):
+    # The cap can be raised without a new supervisor config: a number in <watch_dir>/cap_usd wins.
+    # Only the person paying decides that number, so nothing in here ever writes the file.
+    cap = bud["cap_usd"]
+    try:
+        with open(os.path.join(cfg["watch_dir"], "cap_usd")) as f:
+            v = float(f.read().strip())
+        if v > 0:
+            cap = v
+    except (OSError, ValueError):
+        pass
+    if cap != state.get("cap_usd", bud["cap_usd"]):
+        note(f"spending cap is now ${cap:.2f} USD")
+    state["cap_usd"] = cap
+    warn = bud.get("warn_usd")
+    if warn and sp["est"] >= warn and not state.get("spend_warned"):
+        state["spend_warned"] = True
+        note(f"SPEND WARNING: spend passed ${warn:.2f} USD (about ${sp['est']:.2f} now). Everything stops at ${cap:.2f} USD.")
+    if state.get("over_budget") and sp["est"] < cap:
+        # The cap was raised after a pause. Each stopped job goes on from what it saved.
+        state["over_budget"] = False
+        for label, job in list(state["base"].items()) + list(state["partb"].items()):
+            if job["status"] == "paused_budget":
+                job["status"] = "resume"
+        note(f"spend is about ${sp['est']:.2f} USD, under the ${cap:.2f} cap again. Stopped jobs go on from where they stopped.")
+    if sp["est"] >= cap and not state.get("over_budget"):
         state["over_budget"] = True
         for label, job in list(state["base"].items()) + list(state["partb"].items()):
             if job["status"] == "running":
                 stop(job["call"])
                 job["status"] = "paused_budget"
                 note(f"{label}: stopped at the spending cap")
-        note(f"spend is about ${sp['est']:.2f} USD, at the ${bud['cap_usd']:.2f} cap. Everything is stopped until the user says more.")
+        note(f"spend is about ${sp['est']:.2f} USD, at the ${cap:.2f} cap. Everything is stopped until the user says more.")
 
     # ---------------- base-agent training
     for agent, r in state["base"].items():
@@ -259,6 +283,21 @@ def step(state: dict, cfg: dict, ops) -> None:
         if size != r.get("size"):
             r["size"], r["seen_at"] = size, now
         r.setdefault("seen_at", now)
+        if r["status"] == "resume":
+            if r["latest"] >= final:
+                r["status"] = "done"
+                note(f"{agent}: finished at {r['latest']} steps")
+                continue
+            name = f"base64_{agent}_s0_to{final // 1_000_000}m"
+            call = ops.spawn("gpu", name, cont_script(agent, r["flag"], name, cfg), cfg["cont"]["timeout_s"], cfg["cont"]["threads"])
+            log = f"/vol/logs/{name}.log"
+            if log not in r["logs"]:
+                r["logs"].append(log)
+            r.update(call=call, status="running", spawn_latest=r["latest"], seen_at=now)
+            r.pop("ended_seen", None)
+            note(f"{agent}: going on after the spending pause from {r['latest']} steps as {call}")
+            started()
+            continue
         if r["status"] != "running":
             continue
         verdict, res = ops.poll(r["call"])
@@ -381,6 +420,13 @@ def step(state: dict, cfg: dict, ops) -> None:
             started()
 
     for key, job in state["partb"].items():
+        if job["status"] == "resume":
+            # Same script as before. The chain skips what it finished and a round picks up inside itself.
+            job.update(call=ops.spawn("cpu", job["name"], job["script"], job["timeout_s"], job["threads"]), status="running", seen_at=now)
+            job.pop("ended_seen", None)
+            note(f"Part B ({key}): going on after the spending pause as {job['call']}")
+            started()
+            continue
         if job["status"] != "running":
             continue
         sig = list(newest([os.path.join(cfg.get("log_dir", "/vol/logs"), job["name"] + ".log"), job["run_dir"]]))
@@ -430,6 +476,10 @@ def finished(state: dict) -> bool:
     pilot = state["partb"]["pilot"]
     pilot_over = pilot["status"] in TERMINAL or (pilot["status"] == "waiting" and state["snap"].get("held"))
     final_over = state["partb"]["final"]["status"] in TERMINAL + ("hold",)
+    if state.get("over_budget"):
+        # Everything was stopped at the cap. Polling on would only spend more. A new supervisor
+        # picks the saved state up again once the cap file holds a higher number.
+        return True
     return base_over and pilot_over and final_over
 
 
@@ -446,7 +496,8 @@ def status_text(state: dict, now: float) -> str:
         )
     lines.append(f"pilot copy: {state['snap']}")
     sp = state.get("spend", {})
-    lines.append(f"spend this month, USD: about {sp.get('est', 0):.2f} (Modal's last figure {sp.get('billed')}), over cap: {bool(state.get('over_budget'))}")
+    lines.append(f"spend this month, USD: about {sp.get('est', 0):.2f} (Modal's last figure {sp.get('billed')}), over cap: {bool(state.get('over_budget'))}, cap {state.get('cap_usd')}, "
+                 f"passed the warning mark: {bool(state.get('spend_warned'))}")
     for key, job in state["partb"].items():
         lines.append(f"Part B {key}: {job['status']} {job.get('call') or ''} last change {stamp(job['seen_at']) if job.get('seen_at') else '-'}, "
                      f"starts in a row without progress {job.get('idle_starts', 0)}")
