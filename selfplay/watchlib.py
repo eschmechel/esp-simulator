@@ -112,6 +112,42 @@ def newest(paths: list[str]) -> tuple[float, int]:
     return latest, total
 
 
+START = re.compile(r"^=== \S+ start ")
+CHAIN_CMD = re.compile(r"^\[chain\] \d\d:\d\d:\d\d \$ (.*)$")
+CHAIN_DONE = re.compile(r"^\[chain\] finished: (.*)$")
+
+
+def count_starts(paths: list[str]) -> int:
+    """How many times a job's command began, over all its logs. Modal's own reruns show up here too."""
+    n = 0
+    for p in paths:
+        if os.path.exists(p):
+            with open(p, errors="replace") as f:
+                n += sum(1 for line in f if START.match(line))
+    return n
+
+
+def idle_starts(log_path: str) -> int:
+    """Starts of a Part B job since its log last showed a new step begun or a part of a round finished.
+
+    0 means it moved on since its last start. 3 means the same work was begun four times in a row.
+    """
+    n, seen = 0, set()
+    if not os.path.exists(log_path):
+        return 0
+    with open(log_path, errors="replace") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if START.match(line):
+                n += 1
+                continue
+            m = CHAIN_CMD.match(line) or CHAIN_DONE.match(line)
+            if m and m.group(1) not in seen:
+                seen.add(m.group(1))
+                n = 0
+    return n
+
+
 def cont_script(agent: str, flag: str, name: str, cfg: dict) -> str:
     c = cfg["cont"]
     return (
@@ -228,6 +264,19 @@ def step(state: dict, cfg: dict, ops) -> None:
         verdict, res = ops.poll(r["call"])
         if verdict == "running":
             r.pop("ended_seen", None)
+            # Modal can take a container back and run the same call again. That restart never
+            # passes through this supervisor, so it is counted from the log.
+            n = count_starts(r["logs"])
+            if n > r.get("starts_seen", n):
+                r["idle_starts"] = 0 if r["latest"] > r.get("starts_latest", -1) else r.get("idle_starts", 0) + 1
+                r["starts_latest"] = r["latest"]
+            r["starts_seen"] = n
+            r.setdefault("starts_latest", r["latest"])
+            if r.get("idle_starts", 0) >= cfg.get("max_idle_starts", 3):
+                stop(r["call"])
+                r["status"] = "failed"
+                note(f"{agent}: stopped, it began {r['idle_starts'] + 1} times in a row without saving a new checkpoint (stuck at {r['latest']} steps)")
+                continue
             if h.get("collapsed"):
                 stop(r["call"])
                 r["status"] = "collapsed"
@@ -334,12 +383,18 @@ def step(state: dict, cfg: dict, ops) -> None:
     for key, job in state["partb"].items():
         if job["status"] != "running":
             continue
-        sig = list(newest([f"/vol/logs/{job['name']}.log", job["run_dir"]]))
+        sig = list(newest([os.path.join(cfg.get("log_dir", "/vol/logs"), job["name"] + ".log"), job["run_dir"]]))
         if sig != job.get("sig"):
             job["sig"], job["seen_at"] = sig, now
         verdict, res = ops.poll(job["call"])
         if verdict == "running":
             job.pop("ended_seen", None)
+            job["idle_starts"] = idle_starts(os.path.join(cfg.get("log_dir", "/vol/logs"), job["name"] + ".log"))
+            if job["idle_starts"] >= cfg.get("max_idle_starts", 3):
+                stop(job["call"])
+                job["status"] = "failed"
+                note(f"Part B ({key}): stopped, the same step began {job['idle_starts'] + 1} times in a row without finishing")
+                continue
             if now - job["seen_at"] > job["supervisor_stale_s"]:
                 stop(job["call"])
                 job["status"] = "stalled"
@@ -386,13 +441,15 @@ def status_text(state: dict, now: float) -> str:
             f"{agent}: {r['status']}, log at {h.get('steps', 0):,} steps, saved {r.get('latest', 0):,}, "
             f"ep_len {h.get('ep_len')}, ep_rew {h.get('ep_rew')}, fps {h.get('fps')}, "
             f"30-iter len {h.get('cur_len')} (best {h.get('best_len')}), rew {h.get('cur_rew')} (best {h.get('best_rew')} "
-            f"near {h.get('best_rew_steps')}), restarts by supervisor {r['spawns']}, last log change {stamp(r.get('seen_at', now))}"
+            f"near {h.get('best_rew_steps')}), restarts by supervisor {r['spawns'] + r.get('launch_fails', 0)}, starts in its logs {r.get('starts_seen', '-')}, "
+            f"starts in a row without a new checkpoint {r.get('idle_starts', 0)}, last log change {stamp(r.get('seen_at', now))}"
         )
     lines.append(f"pilot copy: {state['snap']}")
     sp = state.get("spend", {})
     lines.append(f"spend this month, USD: about {sp.get('est', 0):.2f} (Modal's last figure {sp.get('billed')}), over cap: {bool(state.get('over_budget'))}")
     for key, job in state["partb"].items():
-        lines.append(f"Part B {key}: {job['status']} {job.get('call') or ''} last change {stamp(job['seen_at']) if job.get('seen_at') else '-'}")
+        lines.append(f"Part B {key}: {job['status']} {job.get('call') or ''} last change {stamp(job['seen_at']) if job.get('seen_at') else '-'}, "
+                     f"starts in a row without progress {job.get('idle_starts', 0)}")
     lines.append("events:")
     lines += [f"  {e}" for e in state["events"][-40:]]
     return "\n".join(lines) + "\n"

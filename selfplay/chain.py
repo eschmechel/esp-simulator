@@ -5,7 +5,8 @@ Apache License 2.0.
 
 Order: bootstrap, rounds, matched baseline, joint baseline, held-out scoring. Each step is
 skipped when league.json shows it finished. A folder left by a step that was cut off is
-moved aside (never deleted) before the step runs again.
+moved aside (never deleted) before the step runs again. Rounds are the exception: they run
+through round_resume.py, which carries on inside a round that was cut off.
 
     python chain.py --run_dir /vol/runs/pilot_s0 --honest H.zip --pure C.zip --rounds 3
 """
@@ -67,8 +68,12 @@ def main() -> None:
 
     done = max(r["round"] for r in league(run)["rounds"])
     if done < a.rounds:
-        aside(os.path.join(run, f"round_{done + 1}"))
-        sh([py, "-m", "selfplay.round", "--run_dir", run, "--rounds", str(a.rounds - done),
+        # round_resume.py keeps progress.json in the round's folder and picks up inside the
+        # round. A folder without that file comes from a run that cannot be picked up.
+        nxt = os.path.join(run, f"round_{done + 1}")
+        if not os.path.exists(os.path.join(nxt, "progress.json")):
+            aside(nxt)
+        sh([py, "-u", os.path.join(HERE, "round_resume.py"), "--run_dir", run, "--rounds", str(a.rounds - done),
             "--adv_coef", str(a.adv_coef), "--cheater_steps", str(a.cheater_steps),
             "--num_processes", str(a.num_processes), "--seed", str(a.seed)] + sizes + det + par)
 
@@ -104,6 +109,7 @@ def main() -> None:
 
 
 REPO = os.environ.get("SELFPLAY_REPO", "/app")
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 if __name__ == "__main__":
     main()
