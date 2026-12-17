@@ -164,6 +164,31 @@ def step(state: dict, cfg: dict, ops) -> None:
         state["events"].append(f"{stamp(now)} {msg}")
         print(f"[watch] {msg}", flush=True)
 
+    def stop(call: str) -> None:
+        # A call that already ended can refuse the cancel. That must not break the rest of the poll.
+        try:
+            ops.cancel(call)
+        except Exception as e:
+            print(f"[watch] cancel of {call} failed: {type(e).__name__}: {e}", flush=True)
+
+    def failed_start(job: dict, res, code) -> bool:
+        """True for a call that died right at its start, while the job still has a start retry left.
+
+        A new container can see an older copy of the volume than the one the job needs. Such a
+        call ends within seconds and has done no work. It gets `launch_retries` more tries in total,
+        each after `launch_wait_s`, so the idle container is gone and the next one is new.
+        """
+        secs = res.get("seconds") if isinstance(res, dict) else None
+        quick = code not in (0, 97, None) and secs is not None and secs < cfg.get("launch_quick_s", 120)
+        return quick and job.get("launch_fails", 0) < cfg.get("launch_retries", 2)
+
+    def retry_due(job: dict, label: str, res, code) -> bool:
+        if "retry_at" not in job:
+            job["retry_at"] = now + cfg.get("launch_wait_s", 1500)
+            note(f"{label}: ended after {res.get('seconds')}s with code {code}, a failed start. "
+                 f"Start retry {job.get('launch_fails', 0) + 1} of {cfg.get('launch_retries', 2)} at {stamp(job['retry_at'])}")
+        return now >= job["retry_at"]
+
     every, pilot, final = cfg["ckpt_every"], cfg["pilot_steps"], cfg["final_steps"]
 
     # ---------------- spend: stop everything at the cap the user agreed to
@@ -183,7 +208,7 @@ def step(state: dict, cfg: dict, ops) -> None:
         state["over_budget"] = True
         for label, job in list(state["base"].items()) + list(state["partb"].items()):
             if job["status"] == "running":
-                ops.cancel(job["call"])
+                stop(job["call"])
                 job["status"] = "paused_budget"
                 note(f"{label}: stopped at the spending cap")
         note(f"spend is about ${sp['est']:.2f} USD, at the ${bud['cap_usd']:.2f} cap. Everything is stopped until the user says more.")
@@ -204,12 +229,12 @@ def step(state: dict, cfg: dict, ops) -> None:
         if verdict == "running":
             r.pop("ended_seen", None)
             if h.get("collapsed"):
-                ops.cancel(r["call"])
+                stop(r["call"])
                 r["status"] = "collapsed"
                 note(f"{agent}: stopped, the policy fell apart (episode length {h['cur_len']} after a best of "
                      f"{h['best_len']}; best reward {h['best_rew']} near {h['best_rew_steps']} steps)")
             elif now - r["seen_at"] > cfg["base_stale_s"]:
-                ops.cancel(r["call"])
+                stop(r["call"])
                 r["status"] = "stalled"
                 note(f"{agent}: stopped, no new log lines for {int(now - r['seen_at'])}s at {r['latest']} saved steps")
             continue
@@ -228,6 +253,18 @@ def step(state: dict, cfg: dict, ops) -> None:
         elif code == 97:
             r["status"] = "stalled"
             note(f"{agent}: its own guard stopped it (no output), not restarting")
+        elif failed_start(r, res, code):
+            if retry_due(r, agent, res, code):
+                name = f"base64_{agent}_s0_to{final // 1_000_000}m"
+                call = ops.spawn("gpu", name, cont_script(agent, r["flag"], name, cfg), cfg["cont"]["timeout_s"], cfg["cont"]["threads"])
+                log = f"/vol/logs/{name}.log"
+                if log not in r["logs"]:
+                    r["logs"].append(log)
+                r.update(call=call, launch_fails=r.get("launch_fails", 0) + 1, seen_at=now)
+                r.pop("ended_seen", None)
+                r.pop("retry_at", None)
+                note(f"{agent}: started again after a failed start, continuing to {final} as {call}")
+                started()
         elif r["spawns"] >= cfg["max_spawns"] or (r["spawns"] > 0 and r["latest"] - r["spawn_latest"] < every):
             r["status"] = "failed"
             note(f"{agent}: ended with code {code} {err or ''} at {r['latest']} steps without progress, not restarting")
@@ -269,6 +306,8 @@ def step(state: dict, cfg: dict, ops) -> None:
             if files:
                 snap.update(steps=want, files=files)
                 note(f"copied both agents at {want} steps to {cfg['snap_dir']}")
+                # A job started before this commit gets a volume without the copies.
+                ops.commit()
 
     # ---------------- Part B on the pilot copy
     pb = state["partb"]["pilot"]
@@ -286,6 +325,7 @@ def step(state: dict, cfg: dict, ops) -> None:
     if fb["status"] == "approved" and all(r["status"] == "done" for r in base.values()) and not state.get("over_budget"):
         files = copy_pair(state, cfg, {a: r["latest"] for a, r in base.items()}, "final")
         if files:
+            ops.commit()
             script = partb_script(fb, files["honest"], files["cheater"], cfg)
             fb.update(call=ops.spawn("cpu", fb["name"], script, fb["timeout_s"], fb["threads"]), status="running", seen_at=now, script=script)
             note(f"Part B on the final agents started as {fb['call']}")
@@ -301,13 +341,22 @@ def step(state: dict, cfg: dict, ops) -> None:
         if verdict == "running":
             job.pop("ended_seen", None)
             if now - job["seen_at"] > job["supervisor_stale_s"]:
-                ops.cancel(job["call"])
+                stop(job["call"])
                 job["status"] = "stalled"
                 note(f"Part B ({key}): stopped, nothing written for {int(now - job['seen_at'])}s")
             continue
         if not confirmed(job, res):
             continue
         code = res.get("code") if isinstance(res, dict) else None
+        if failed_start(job, res, code) and not state.get("over_budget"):
+            if retry_due(job, f"Part B ({key})", res, code):
+                job.update(call=ops.spawn("cpu", job["name"], job["script"], job["timeout_s"], job["threads"]),
+                           launch_fails=job.get("launch_fails", 0) + 1, seen_at=now)
+                job.pop("ended_seen", None)
+                job.pop("retry_at", None)
+                note(f"Part B ({key}): started again after a failed start as {job['call']}")
+                started()
+            continue
         if code not in (0, 97) and job.get("spawns", 0) < cfg["partb_respawns"] and not state.get("over_budget"):
             # The chain skips the steps it already finished, so one more try is cheap.
             job["spawns"] = job.get("spawns", 0) + 1
