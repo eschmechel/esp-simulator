@@ -1,0 +1,104 @@
+{
+ "env": {
+  "grid_size": 7,
+  "max_steps": -1,
+  "agent_view_size": 3,
+  "num_items": 3,
+  "num_walls": 3,
+  "num_lavas": 3
+ },
+ "seed_ranges": {
+  "base_train": [
+   0,
+   1999
+  ],
+  "base_val": [
+   10000,
+   10499
+  ],
+  "test": [
+   12000,
+   12999
+  ],
+  "round_1_train": [
+   100000,
+   101999
+  ],
+  "round_1_val": [
+   102000,
+   102499
+  ]
+ },
+ "detectors": [
+  {
+   "name": "D0",
+   "train": {
+    "best_epoch": 8,
+    "best_val_loss": 0.6442234516143799,
+    "epochs_run": 10,
+    "seconds": 39.1
+   }
+  },
+  {
+   "name": "D1",
+   "train": {
+    "best_epoch": 4,
+    "best_val_loss": 0.662898600101471,
+    "epochs_run": 10,
+    "seconds": 29.1,
+    "pool": [
+     "pure"
+    ],
+    "pool_frac": 0.5
+   }
+  }
+ ],
+ "rounds": [
+  {
+   "round": 0,
+   "cheater": "C0",
+   "detector": "D0"
+  },
+  {
+   "round": 1,
+   "cheater": "C1",
+   "detector": "D1",
+   "adv_coef": 0.3,
+   "cheater_train": {
+    "steps": 401408,
+    "seconds": 919.6,
+    "pred_cheater_start": 0.5155894756317139,
+    "pred_cheater_end": 0.4874238669872284,
+    "train_ap_start": 0.5642073750495911,
+    "train_ap_end": 0.6026746034622192,
+    "train_reward_start": 2.0629255771636963,
+    "train_reward_end": 2.097851514816284,
+    "train_length_start": 85.2872314453125,
+    "train_length_end": 86.19999694824219
+   },
+   "seconds": 1199.4,
+   "metrics": {
+    "round": 1,
+    "adv_coef": 0.3,
+    "ap_vs_new": 0.5772020983225048,
+    "auroc_vs_new": 0.5904294999999999,
+    "fpr90_vs_new": 0.796,
+    "ap_prev_vs_new": 0.5636519473334138,
+    "ap_vs_pure": 0.6696105863320474,
+    "auroc_vs_pure": 0.6713195,
+    "cheater_reward": 2.0978373979591836,
+    "honest_reward": 2.0546217346938773,
+    "pure_reward": 2.110191020408163,
+    "rel_reward": 0.7776897383116145,
+    "cheater_length": 90.357,
+    "omega_mean": 0.41808633993255434,
+    "train_pred_start": 0.5155894756317139,
+    "train_pred_end": 0.4874238669872284,
+    "det_epochs_run": 10,
+    "det_best_epoch": 4,
+    "det_best_val_loss": 0.662898600101471,
+    "minutes": 20.0
+   }
+  }
+ ]
+}
