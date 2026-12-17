@@ -71,6 +71,27 @@ python -m selfplay.eval --run_dir output/partb/s0 --heldout
 `round.py` always starts after the last finished round in `league.json`, so `--rounds 2` on a run with 5 rounds adds
 rounds 6 and 7. A round killed halfway leaves its `round_k` folder behind: move it aside before rerunning.
 
+## Running it on Modal (CPU)
+
+`modal/Dockerfile` is the image recipe (CPU torch 2.6.0, versions from `uv.lock`, repo at `/app`). `selfplay/modal_app.py`
+deploys two job functions that run a bash script from `/app` and log to the `partb` Volume under `/vol/logs`.
+
+Measured Dec 17 on Modal at the real 11×11 env, 8 physical cores, 4 torch threads:
+
+| What | Speed |
+| --- | --- |
+| PPO base training, 4 envs | 1,220 steps/s alone, about 860 each for two runs in one container |
+| PPO base training, 8 / 16 envs | 2,020 / 2,580 steps/s |
+| PPO base training, 4 envs on 4 cores | 777 steps/s |
+| Cheater step vs frozen detector, 4 envs | about 350 steps/s |
+
+A full small pass (300k-step base agents, 1000/200/200 games, 2 detector epochs, one round of 100k cheater steps) ran end
+to end in 41 minutes. Its numbers mean nothing as science: the base agents had barely started learning (reward about 1.9
+for both). It shows the pipeline runs unchanged at 11×11 on Modal.
+
+Cost lesson: a Modal container can burst past its CPU request and is billed for what it uses. Set a limit
+(`cpu=(8.0, 8.0)`) and keep thread counts at or under the core count.
+
 ## Toy test run (cloud box, CPU only)
 
 4 CPUs, no GPU, so the full 11×11 env was out of reach (782 env steps/s, pretraining alone would take days). The test

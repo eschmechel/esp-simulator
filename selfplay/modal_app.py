@@ -68,13 +68,15 @@ def _run(name: str, script: str, timeout_s: int, threads: int) -> dict:
 _common = dict(image=image, volumes={"/vol": vol}, restrict_modal_access=True, serialized=True, max_containers=6)
 
 
-@app.function(cpu=8, memory=16384, timeout=12 * 3600, **_common)
+# cpu=(request, limit): without the limit a container may burst 16 cores past its request
+# and Modal bills what it used. The first test ran 32 threads on "8 cores" and cost double.
+@app.function(cpu=(8.0, 8.0), memory=16384, timeout=12 * 3600, **_common)
 def job8(name: str, script: str, timeout_s: int = 3600, threads: int = 4) -> dict:
     """8 physical cores, 16 GiB. For data generation with --parallel 8 and for full rounds."""
     return _run(name, script, timeout_s, threads)
 
 
-@app.function(cpu=4, memory=8192, timeout=12 * 3600, **_common)
+@app.function(cpu=(4.0, 4.0), memory=8192, timeout=12 * 3600, **_common)
 def job4(name: str, script: str, timeout_s: int = 3600, threads: int = 2) -> dict:
     """4 physical cores, 8 GiB. Enough for one PPO run with 4 envs."""
     return _run(name, script, timeout_s, threads)
