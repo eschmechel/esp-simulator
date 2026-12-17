@@ -1,0 +1,24 @@
+ESP-Simulator (fork)
+
+This repository is a fork of ESP-Simulator by Inkyu Park and co-authors,
+https://github.com/yunik1004/esp-simulator, the code for the paper
+"Adversarial Reinforcement Learning Framework for ESP Cheater Simulation"
+(arXiv:2509.24274).
+
+The original code is used and redistributed here under the Apache License,
+Version 2.0, with the permission of the author (email from Inkyu Park,
+15 December 2026). See the LICENSE file.
+
+Changes in this fork, by Elliott Schmechel, also under the Apache License,
+Version 2.0:
+
+- pyproject.toml, uv.lock, .python-version: torch 2.6.0 from the PyTorch
+  ROCm 6.2.4 index on Linux, Python pinned to 3.12.
+- run_with_heartbeat.py: added. Optional wrapper that pings a push monitor
+  while a command runs.
+- NOTES.md: added. Notes on reproducing the Gridworld experiment at reduced
+  scale.
+- selfplay/ and PARTB.md: added. Cheater vs detector self-play that calls
+  the original scripts without changing them.
+
+No other file from the original repository has been modified.

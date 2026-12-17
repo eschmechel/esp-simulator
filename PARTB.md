@@ -2,7 +2,8 @@
 
 Code in `selfplay/`. Builds on ESP-Simulator by Inkyu Park et al. (Krafton),
 <https://github.com/yunik1004/esp-simulator>, used with the author's permission under the Apache License 2.0. No upstream
-file is modified: every step calls the existing scripts in `scripts/grid_world/` as subprocesses.
+file is modified: every step calls the existing scripts in `scripts/grid_world/` as subprocesses. See `LICENSE` and
+`NOTICE` in the repository root.
 
 ## What it does
 
@@ -80,4 +81,3 @@ each. Results are in `selfplay/toy_results/` (only round 1 finished). Treat them
 
 - Software here: torch 2.6.0, SB3 2.5.0, Lightning 2.6.6 (Part A used 2.5.0.post0). Upstream loaders worked unchanged.
 - Honest data is fixed at round 0. Fine for the gridworld, would need a refresh if the honest agent changed.
-- The fork has no LICENSE or NOTICE file yet.
