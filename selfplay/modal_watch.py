@@ -10,7 +10,10 @@ Two functions:
   run that stalls or falls apart, and starts what comes next. It needs the Modal API, so it
   is the one function here without `restrict_modal_access`. It runs only code from this repo.
 
-    modal deploy selfplay/modal_watch.py
+    python selfplay/modal_watch.py
+
+Run it as a script. The functions are sent as pickles, and `modal deploy` would pickle `_run`
+as a reference to a module the containers do not have.
 """
 
 import os
@@ -110,4 +113,26 @@ def watch(initial: dict, cfg: dict, max_polls: int = 10**9) -> dict:
         def spawn(self, kind, name, script, timeout_s, threads):
             return targets[kind].spawn(name, script, timeout_s, threads).object_id
 
+        def billed(self):
+            """This month's spend in USD from Modal's billing report, or None if it cannot be read."""
+            try:
+                import datetime as dt
+
+                from modal.billing import workspace_billing_report
+
+                now = dt.datetime.now(dt.timezone.utc)
+                start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+                # The report only covers whole days, so end at tomorrow to include today.
+                end = (now + dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+                items = workspace_billing_report(start=start, end=end, resolution="d")
+                return float(sum(float(i["cost"] if isinstance(i, dict) else i.cost) for i in items))
+            except Exception as e:
+                print(f"[watch] billing not readable: {type(e).__name__}: {e}", flush=True)
+                return None
+
     return watchlib.run(initial, cfg, Ops(), max_polls)
+
+
+if __name__ == "__main__":
+    app.deploy(environment_name=os.environ.get("MODAL_ENVIRONMENT"))
+    print("deployed partb-watch")

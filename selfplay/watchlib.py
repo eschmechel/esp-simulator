@@ -27,7 +27,7 @@ import traceback
 import zipfile
 
 ROW = re.compile(r"\|\s+(ep_len_mean|ep_rew_mean|fps|total_timesteps)\s+\|\s+([-+0-9.eE]+)")
-TERMINAL = ("done", "collapsed", "stalled", "failed")
+TERMINAL = ("done", "collapsed", "stalled", "failed", "paused_budget")
 
 
 def stamp(t: float) -> str:
@@ -166,6 +166,28 @@ def step(state: dict, cfg: dict, ops) -> None:
 
     every, pilot, final = cfg["ckpt_every"], cfg["pilot_steps"], cfg["final_steps"]
 
+    # ---------------- spend: stop everything at the cap the user agreed to
+    bud = cfg["budget"]
+    sp = state.setdefault("spend", {"est": bud["spent_at_start"], "t": now, "billed": None, "billed_t": 0})
+    rate = bud["rates"]["watch"]
+    rate += bud["rates"]["gpu"] * sum(r["status"] == "running" for r in state["base"].values())
+    rate += bud["rates"]["cpu"] * sum(j["status"] == "running" for j in state["partb"].values())
+    sp["est"] += rate * max(0.0, now - sp["t"]) / 3600
+    sp["t"] = now
+    if now - sp["billed_t"] >= bud["billing_every_s"]:
+        billed = ops.billed()
+        if billed is not None and billed >= max(sp["billed"] or 0.0, 0.8 * bud["spent_at_start"]):
+            # Modal's own figure wins over the running estimate. It can trail by a few minutes.
+            sp.update(billed=round(billed, 3), billed_t=now, est=billed + bud["lag_usd"])
+    if sp["est"] >= bud["cap_usd"] and not state.get("over_budget"):
+        state["over_budget"] = True
+        for label, job in list(state["base"].items()) + list(state["partb"].items()):
+            if job["status"] == "running":
+                ops.cancel(job["call"])
+                job["status"] = "paused_budget"
+                note(f"{label}: stopped at the spending cap")
+        note(f"spend is about ${sp['est']:.2f} USD, at the ${bud['cap_usd']:.2f} cap. Everything is stopped until the user says more.")
+
     # ---------------- base-agent training
     for agent, r in state["base"].items():
         h = health(parse_logs(r["logs"]))
@@ -250,9 +272,9 @@ def step(state: dict, cfg: dict, ops) -> None:
 
     # ---------------- Part B on the pilot copy
     pb = state["partb"]["pilot"]
-    if pb["status"] == "waiting" and snap["steps"] is not None:
+    if pb["status"] == "waiting" and snap["steps"] is not None and not state.get("over_budget"):
         script = partb_script(pb, snap["files"]["honest"], snap["files"]["cheater"], cfg)
-        pb.update(call=ops.spawn("cpu", pb["name"], script, pb["timeout_s"], pb["threads"]), status="running", seen_at=now)
+        pb.update(call=ops.spawn("cpu", pb["name"], script, pb["timeout_s"], pb["threads"]), status="running", seen_at=now, script=script)
         note(f"Part B on the {snap['steps']}-step copy started as {pb['call']}")
         started()
 
@@ -261,11 +283,11 @@ def step(state: dict, cfg: dict, ops) -> None:
     if fb["status"] == "hold" and os.path.exists(cfg["approve_file"]):
         fb["status"] = "approved"
         note("Part B on the final agents approved")
-    if fb["status"] == "approved" and all(r["status"] == "done" for r in base.values()):
+    if fb["status"] == "approved" and all(r["status"] == "done" for r in base.values()) and not state.get("over_budget"):
         files = copy_pair(state, cfg, {a: r["latest"] for a, r in base.items()}, "final")
         if files:
             script = partb_script(fb, files["honest"], files["cheater"], cfg)
-            fb.update(call=ops.spawn("cpu", fb["name"], script, fb["timeout_s"], fb["threads"]), status="running", seen_at=now)
+            fb.update(call=ops.spawn("cpu", fb["name"], script, fb["timeout_s"], fb["threads"]), status="running", seen_at=now, script=script)
             note(f"Part B on the final agents started as {fb['call']}")
             started()
 
@@ -286,6 +308,14 @@ def step(state: dict, cfg: dict, ops) -> None:
         if not confirmed(job, res):
             continue
         code = res.get("code") if isinstance(res, dict) else None
+        if code not in (0, 97) and job.get("spawns", 0) < cfg["partb_respawns"] and not state.get("over_budget"):
+            # The chain skips the steps it already finished, so one more try is cheap.
+            job["spawns"] = job.get("spawns", 0) + 1
+            job.update(call=ops.spawn("cpu", job["name"], job["script"], job["timeout_s"], job["threads"]), seen_at=now)
+            job.pop("ended_seen", None)
+            note(f"Part B ({key}): ended with code {code}, started again as {job['call']} to pick up where it stopped")
+            started()
+            continue
         job["status"] = "done" if code == 0 else ("stalled" if code == 97 else "failed")
         job["result"] = {k: v for k, v in res.items() if k != "tail"} if isinstance(res, dict) else None
         note(f"Part B ({key}): ended with code {code}, status {job['status']}")
@@ -310,6 +340,8 @@ def status_text(state: dict, now: float) -> str:
             f"near {h.get('best_rew_steps')}), restarts by supervisor {r['spawns']}, last log change {stamp(r.get('seen_at', now))}"
         )
     lines.append(f"pilot copy: {state['snap']}")
+    sp = state.get("spend", {})
+    lines.append(f"spend this month, USD: about {sp.get('est', 0):.2f} (Modal's last figure {sp.get('billed')}), over cap: {bool(state.get('over_budget'))}")
     for key, job in state["partb"].items():
         lines.append(f"Part B {key}: {job['status']} {job.get('call') or ''} last change {stamp(job['seen_at']) if job.get('seen_at') else '-'}")
     lines.append("events:")
