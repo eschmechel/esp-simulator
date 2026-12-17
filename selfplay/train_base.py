@@ -23,6 +23,7 @@ import argparse
 import glob
 import os
 import re
+import zipfile
 
 from lightning.fabric import Fabric
 from lightning.pytorch import seed_everything
@@ -38,13 +39,26 @@ from utils.algorithms import add_argument_algorithm
 from utils.environments import add_argument_environment, make_env
 
 
+def _readable(path: str) -> bool:
+    """A container can be replaced while a checkpoint is being written. Skip a broken zip."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            return z.testzip() is None
+    except Exception:
+        return False
+
+
 def latest_checkpoint(folder: str) -> tuple[str | None, int]:
-    best, best_steps = None, 0
+    found = []
     for path in glob.glob(os.path.join(folder, "rl_model_*_steps.zip")):
         m = re.search(r"rl_model_(\d+)_steps\.zip$", path)
-        if m and int(m.group(1)) > best_steps:
-            best, best_steps = path, int(m.group(1))
-    return best, best_steps
+        if m:
+            found.append((int(m.group(1)), path))
+    for steps, path in sorted(found, reverse=True):
+        if _readable(path):
+            return path, steps
+        print(f"[train_base] skipping unreadable checkpoint {path}")
+    return None, 0
 
 
 def main(args: argparse.Namespace) -> None:

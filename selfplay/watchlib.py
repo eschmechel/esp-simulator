@@ -1,0 +1,351 @@
+"""Supervisor logic for long runs on Modal: watch, stop what fails, start what comes next.
+
+Part of the Part B self-play code. Builds on ESP-Simulator by Inkyu Park et al. (Krafton),
+Apache License 2.0.
+
+One small CPU container runs `run()` and looks at the shared volume every couple of minutes.
+
+- Base-agent training (honest, pure cheater): stopped if its log stops growing or if the
+  policy falls apart (episodes back at the step limit after having learned). When a run ends
+  short of the final step count it is started again from its newest checkpoint.
+- When both agents pass the pilot mark their checkpoints are copied aside and the Part B
+  chain starts on that copy. If the cheater falls apart before the mark, the copy is taken
+  at its best-reward checkpoint instead, as the paper picks checkpoints.
+- Part B on the final agents starts only if an approval file exists.
+
+Everything it knows is in <watch_dir>/state.json, so a replaced container carries on.
+`ops` hides Modal, which keeps `step()` testable with fakes.
+"""
+
+import glob
+import json
+import os
+import re
+import shutil
+import time
+import traceback
+import zipfile
+
+ROW = re.compile(r"\|\s+(ep_len_mean|ep_rew_mean|fps|total_timesteps)\s+\|\s+([-+0-9.eE]+)")
+TERMINAL = ("done", "collapsed", "stalled", "failed")
+
+
+def stamp(t: float) -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime(t))
+
+
+def parse_logs(paths: list[str]) -> list[tuple]:
+    """(steps, ep_len, ep_rew, fps) per PPO iteration, sorted by steps. A restart overwrites older rows."""
+    rows = {}
+    for p in paths:
+        if not os.path.exists(p):
+            continue
+        cur = {}
+        with open(p, errors="replace") as f:
+            for line in f:
+                m = ROW.search(line)
+                if not m:
+                    continue
+                cur[m.group(1)] = float(m.group(2))
+                if m.group(1) == "total_timesteps":
+                    if "ep_len_mean" in cur and "ep_rew_mean" in cur:
+                        rows[int(cur["total_timesteps"])] = (cur["ep_len_mean"], cur["ep_rew_mean"], cur.get("fps", 0.0))
+                    cur = {}
+    return [(s,) + rows[s] for s in sorted(rows)]
+
+
+def rolling(vals: list[float], w: int) -> list[float]:
+    return [sum(vals[i - w : i]) / w for i in range(w, len(vals) + 1)]
+
+
+def health(rows: list[tuple], w: int = 30, min_steps: int = 15_000_000) -> dict:
+    out = {"n": len(rows)}
+    if not rows:
+        return out
+    out.update(steps=rows[-1][0], ep_len=rows[-1][1], ep_rew=rows[-1][2], fps=rows[-1][3])
+    if len(rows) < w + 10:
+        return out
+    lens = rolling([r[1] for r in rows], w)
+    rews = rolling([r[2] for r in rows], w)
+    i_best = max(range(len(rews)), key=lambda i: rews[i])
+    out.update(
+        cur_len=round(lens[-1], 1), cur_rew=round(rews[-1], 3), best_len=round(min(lens), 1),
+        best_rew=round(rews[i_best], 3), best_rew_steps=rows[i_best + w - 1][0],
+    )
+    back_at_limit = lens[-1] >= 450 and min(lens) <= 350
+    reward_gone = rews[i_best] >= 2.5 and rews[-1] <= 0.6 * rews[i_best]
+    out["collapsed"] = bool(rows[-1][0] >= min_steps and (back_at_limit or reward_gone))
+    return out
+
+
+def checkpoints(folder: str) -> dict[int, str]:
+    out = {}
+    for p in glob.glob(os.path.join(folder, "rl_model_*_steps.zip")):
+        m = re.search(r"rl_model_(\d+)_steps\.zip$", p)
+        if m:
+            out[int(m.group(1))] = p
+    return out
+
+
+def zip_ok(path: str) -> bool:
+    try:
+        with zipfile.ZipFile(path) as z:
+            return z.testzip() is None
+    except Exception:
+        return False
+
+
+def newest(paths: list[str]) -> tuple[float, int]:
+    latest, total = 0.0, 0
+    for p in paths:
+        if os.path.isdir(p):
+            for root, _, files in os.walk(p):
+                for f in files:
+                    try:
+                        st = os.stat(os.path.join(root, f))
+                        latest, total = max(latest, st.st_mtime), total + st.st_size
+                    except OSError:
+                        pass
+        elif os.path.exists(p):
+            st = os.stat(p)
+            latest, total = max(latest, st.st_mtime), total + st.st_size
+    return latest, total
+
+
+def cont_script(agent: str, flag: str, name: str, cfg: dict) -> str:
+    c = cfg["cont"]
+    return (
+        f"PYTHONPATH=/app/scripts/grid_world python {cfg['code_dir']}/guarded.py {c['stale_s']} /vol/logs/{name}.log -- "
+        f"python -u {cfg['code_dir']}/train_base.py {flag} --accelerator gpu --seed 0 --num_processes 64 "
+        f"--num_timesteps {cfg['final_steps']} --checkpoint_freq 25000 --log_dir {cfg['base_dir']} --log_name {agent}_s0"
+    )
+
+
+def partb_script(pb: dict, honest: str, pure: str, cfg: dict) -> str:
+    return (
+        f"python {cfg['code_dir']}/guarded.py {pb['stale_s']} /vol/logs/{pb['name']}.log {pb['run_dir']} -- "
+        f"python -u {cfg['code_dir']}/chain.py --run_dir {pb['run_dir']} --honest {honest} --pure {pure} {pb['args']}"
+    )
+
+
+def copy_pair(state: dict, cfg: dict, steps: dict[str, int], tag: str):
+    """Copy one checkpoint per agent into the snapshot folder. Returns the paths, or None if a file is not whole yet."""
+    os.makedirs(cfg["snap_dir"], exist_ok=True)
+    out = {}
+    for agent, r in state["base"].items():
+        src = checkpoints(r["dir"]).get(steps[agent])
+        if not src or not zip_ok(src):
+            return None
+        dst = os.path.join(cfg["snap_dir"], f"{agent}_s0_{tag}.zip")
+        shutil.copyfile(src, dst + ".tmp")
+        os.replace(dst + ".tmp", dst)
+        out[agent] = dst
+    return out
+
+
+def confirmed(job: dict, res) -> bool:
+    """True once the same call has looked ended on enough polls in a row: 2 with a result, 4 with only an error."""
+    seen = job.get("ended_seen")
+    n = seen[1] + 1 if isinstance(seen, list) and seen[0] == job["call"] else 1
+    job["ended_seen"] = [job["call"], n]
+    clean = isinstance(res, dict) and res.get("code") is not None
+    return n >= (2 if clean else 4)
+
+
+def step(state: dict, cfg: dict, ops) -> None:
+    now = ops.now()
+
+    def started() -> None:
+        # Save right after starting a job, so a replaced supervisor does not start it twice.
+        save(state, cfg, now)
+        ops.commit()
+
+    def note(msg: str) -> None:
+        state["events"].append(f"{stamp(now)} {msg}")
+        print(f"[watch] {msg}", flush=True)
+
+    every, pilot, final = cfg["ckpt_every"], cfg["pilot_steps"], cfg["final_steps"]
+
+    # ---------------- base-agent training
+    for agent, r in state["base"].items():
+        h = health(parse_logs(r["logs"]))
+        r["health"] = h
+        cks = checkpoints(r["dir"])
+        r["latest"] = max(cks) if cks else 0
+        size = newest(r["logs"])[1]
+        if size != r.get("size"):
+            r["size"], r["seen_at"] = size, now
+        r.setdefault("seen_at", now)
+        if r["status"] != "running":
+            continue
+        verdict, res = ops.poll(r["call"])
+        if verdict == "running":
+            r.pop("ended_seen", None)
+            if h.get("collapsed"):
+                ops.cancel(r["call"])
+                r["status"] = "collapsed"
+                note(f"{agent}: stopped, the policy fell apart (episode length {h['cur_len']} after a best of "
+                     f"{h['best_len']}; best reward {h['best_rew']} near {h['best_rew_steps']} steps)")
+            elif now - r["seen_at"] > cfg["base_stale_s"]:
+                ops.cancel(r["call"])
+                r["status"] = "stalled"
+                note(f"{agent}: stopped, no new log lines for {int(now - r['seen_at'])}s at {r['latest']} saved steps")
+            continue
+        # The call has ended. Act on a later look, so the container's last files are visible
+        # and one odd answer from the API cannot start a duplicate run.
+        if not confirmed(r, res):
+            continue
+        code = res.get("code") if isinstance(res, dict) else None
+        err = res.get("error") if isinstance(res, dict) else None
+        if r["latest"] >= final:
+            r["status"] = "done"
+            note(f"{agent}: finished at {r['latest']} steps")
+        elif h.get("collapsed"):
+            r["status"] = "collapsed"
+            note(f"{agent}: ended and the policy had fallen apart, not restarting")
+        elif code == 97:
+            r["status"] = "stalled"
+            note(f"{agent}: its own guard stopped it (no output), not restarting")
+        elif r["spawns"] >= cfg["max_spawns"] or (r["spawns"] > 0 and r["latest"] - r["spawn_latest"] < every):
+            r["status"] = "failed"
+            note(f"{agent}: ended with code {code} {err or ''} at {r['latest']} steps without progress, not restarting")
+        else:
+            name = f"base64_{agent}_s0_to{final // 1_000_000}m"
+            call = ops.spawn("gpu", name, cont_script(agent, r["flag"], name, cfg), cfg["cont"]["timeout_s"], cfg["cont"]["threads"])
+            log = f"/vol/logs/{name}.log"
+            if log not in r["logs"]:
+                r["logs"].append(log)
+            r.update(call=call, spawns=r["spawns"] + 1, spawn_latest=r["latest"], seen_at=now)
+            r.pop("ended_seen", None)
+            note(f"{agent}: previous call ended (code {code}) at {r['latest']} steps, continuing to {final} as {call}")
+            started()
+
+    base = state["base"]
+
+    # ---------------- copy of the pilot agents
+    snap = state["snap"]
+    if snap["steps"] is None and not snap.get("held"):
+        want = None
+        if all(pilot in checkpoints(r["dir"]) for r in base.values()):
+            want = pilot
+        else:
+            short = [r for r in base.values() if r["status"] in TERMINAL and r["latest"] < pilot]
+            if any(r["status"] in ("stalled", "failed") for r in short):
+                snap["held"] = True
+                note("pilot copy held: a run stopped before the pilot mark without falling apart. Needs a look.")
+            elif short:
+                s = min(r["health"].get("best_rew_steps", 0) for r in short) // every * every
+                while s > 0 and not all(s in checkpoints(r["dir"]) for r in base.values()):
+                    s -= every
+                if s > 0:
+                    want = s
+                else:
+                    snap["held"] = True
+                    note("pilot copy held: no checkpoint both agents share. Needs a look.")
+        if want:
+            files = copy_pair(state, cfg, {a: want for a in base}, str(want))
+            if files:
+                snap.update(steps=want, files=files)
+                note(f"copied both agents at {want} steps to {cfg['snap_dir']}")
+
+    # ---------------- Part B on the pilot copy
+    pb = state["partb"]["pilot"]
+    if pb["status"] == "waiting" and snap["steps"] is not None:
+        script = partb_script(pb, snap["files"]["honest"], snap["files"]["cheater"], cfg)
+        pb.update(call=ops.spawn("cpu", pb["name"], script, pb["timeout_s"], pb["threads"]), status="running", seen_at=now)
+        note(f"Part B on the {snap['steps']}-step copy started as {pb['call']}")
+        started()
+
+    # ---------------- Part B on the final agents, only with the approval file
+    fb = state["partb"]["final"]
+    if fb["status"] == "hold" and os.path.exists(cfg["approve_file"]):
+        fb["status"] = "approved"
+        note("Part B on the final agents approved")
+    if fb["status"] == "approved" and all(r["status"] == "done" for r in base.values()):
+        files = copy_pair(state, cfg, {a: r["latest"] for a, r in base.items()}, "final")
+        if files:
+            script = partb_script(fb, files["honest"], files["cheater"], cfg)
+            fb.update(call=ops.spawn("cpu", fb["name"], script, fb["timeout_s"], fb["threads"]), status="running", seen_at=now)
+            note(f"Part B on the final agents started as {fb['call']}")
+            started()
+
+    for key, job in state["partb"].items():
+        if job["status"] != "running":
+            continue
+        sig = list(newest([f"/vol/logs/{job['name']}.log", job["run_dir"]]))
+        if sig != job.get("sig"):
+            job["sig"], job["seen_at"] = sig, now
+        verdict, res = ops.poll(job["call"])
+        if verdict == "running":
+            job.pop("ended_seen", None)
+            if now - job["seen_at"] > job["supervisor_stale_s"]:
+                ops.cancel(job["call"])
+                job["status"] = "stalled"
+                note(f"Part B ({key}): stopped, nothing written for {int(now - job['seen_at'])}s")
+            continue
+        if not confirmed(job, res):
+            continue
+        code = res.get("code") if isinstance(res, dict) else None
+        job["status"] = "done" if code == 0 else ("stalled" if code == 97 else "failed")
+        job["result"] = {k: v for k, v in res.items() if k != "tail"} if isinstance(res, dict) else None
+        note(f"Part B ({key}): ended with code {code}, status {job['status']}")
+
+
+def finished(state: dict) -> bool:
+    base_over = all(r["status"] in TERMINAL for r in state["base"].values())
+    pilot = state["partb"]["pilot"]
+    pilot_over = pilot["status"] in TERMINAL or (pilot["status"] == "waiting" and state["snap"].get("held"))
+    final_over = state["partb"]["final"]["status"] in TERMINAL + ("hold",)
+    return base_over and pilot_over and final_over
+
+
+def status_text(state: dict, now: float) -> str:
+    lines = [f"checked {stamp(now)}"]
+    for agent, r in state["base"].items():
+        h = r.get("health", {})
+        lines.append(
+            f"{agent}: {r['status']}, log at {h.get('steps', 0):,} steps, saved {r.get('latest', 0):,}, "
+            f"ep_len {h.get('ep_len')}, ep_rew {h.get('ep_rew')}, fps {h.get('fps')}, "
+            f"30-iter len {h.get('cur_len')} (best {h.get('best_len')}), rew {h.get('cur_rew')} (best {h.get('best_rew')} "
+            f"near {h.get('best_rew_steps')}), restarts by supervisor {r['spawns']}, last log change {stamp(r.get('seen_at', now))}"
+        )
+    lines.append(f"pilot copy: {state['snap']}")
+    for key, job in state["partb"].items():
+        lines.append(f"Part B {key}: {job['status']} {job.get('call') or ''} last change {stamp(job['seen_at']) if job.get('seen_at') else '-'}")
+    lines.append("events:")
+    lines += [f"  {e}" for e in state["events"][-40:]]
+    return "\n".join(lines) + "\n"
+
+
+def save(state: dict, cfg: dict, now: float) -> None:
+    os.makedirs(cfg["watch_dir"], exist_ok=True)
+    tmp = os.path.join(cfg["watch_dir"], "state.json.tmp")
+    with open(tmp, "w") as f:
+        json.dump(state, f, indent=1)
+    os.replace(tmp, os.path.join(cfg["watch_dir"], "state.json"))
+    with open(os.path.join(cfg["watch_dir"], "status.txt"), "w") as f:
+        f.write(status_text(state, now))
+
+
+def run(initial: dict, cfg: dict, ops, max_polls: int = 10**9) -> dict:
+    ops.reload()
+    path = os.path.join(cfg["watch_dir"], "state.json")
+    if os.path.exists(path):
+        with open(path) as f:
+            state = json.load(f)
+        print("[watch] carrying on from the saved state", flush=True)
+    else:
+        state = initial
+    for _ in range(max_polls):
+        try:
+            ops.reload()
+            step(state, cfg, ops)
+            save(state, cfg, ops.now())
+            ops.commit()
+        except Exception:
+            print("[watch] poll failed:\n" + traceback.format_exc(), flush=True)
+        if finished(state):
+            print("[watch] nothing left to watch", flush=True)
+            break
+        ops.sleep(cfg["poll_s"])
+    return state
