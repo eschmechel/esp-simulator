@@ -1,0 +1,2 @@
+round,adv_coef,ap_vs_new,auroc_vs_new,fpr90_vs_new,ap_prev_vs_new,ap_vs_pure,auroc_vs_pure,cheater_reward,honest_reward,pure_reward,rel_reward,cheater_length,omega_mean,train_pred_start,train_pred_end,det_epochs_run,det_best_epoch,det_best_val_loss,minutes
+1,0.3,0.5772020983225048,0.5904294999999999,0.796,0.5636519473334138,0.6696105863320474,0.6713195,2.0978373979591836,2.0546217346938773,2.110191020408163,0.7776897383116145,90.357,0.41808633993255434,0.5155894756317139,0.4874238669872284,10,4,0.662898600101471,20.0

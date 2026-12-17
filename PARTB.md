@@ -74,7 +74,7 @@ rounds 6 and 7. A round killed halfway leaves its `round_k` folder behind: move 
 
 4 CPUs, no GPU, so the full 11×11 env was out of reach (782 env steps/s, pretraining alone would take days). The test
 used a 7×7 env: `--grid_size 7 --num_items 3 --num_walls 3 --num_lavas 3`. Honest and pure cheater trained 1.2M steps
-each. Results are in `selfplay/toy_results/`. Treat them as a plumbing check with a hint of signal, nothing more.
+each. Results are in `selfplay/toy_results/` (only round 1 finished). Treat them as a plumbing check, nothing more.
 
 ## Known gaps
 
