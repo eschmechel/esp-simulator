@@ -28,6 +28,7 @@ import zipfile
 
 ROW = re.compile(r"\|\s+(ep_len_mean|ep_rew_mean|fps|total_timesteps)\s+\|\s+([-+0-9.eE]+)")
 TERMINAL = ("done", "collapsed", "stalled", "failed", "paused_budget")
+ROUND_DONE = re.compile(r"^\[[-\d: ]+\] round \d+ done in ")
 
 
 def stamp(t: float) -> str:
@@ -125,6 +126,14 @@ def count_starts(paths: list[str]) -> int:
             with open(p, errors="replace") as f:
                 n += sum(1 for line in f if START.match(line))
     return n
+
+
+def rounds_done(log_path: str) -> int:
+    """How many times a Part B job's log says a round finished."""
+    if not os.path.exists(log_path):
+        return 0
+    with open(log_path, errors="replace") as f:
+        return sum(1 for line in f if ROUND_DONE.match(line))
 
 
 def idle_starts(log_path: str) -> int:
@@ -429,6 +438,14 @@ def step(state: dict, cfg: dict, ops) -> None:
             continue
         if job["status"] != "running":
             continue
+        if job.get("swap", {}).get("stopped_at"):
+            if now - job["swap"]["stopped_at"] >= cfg.get("swap_wait_s", 100) and not state.get("over_budget"):
+                job.update(call=ops.spawn("cpu", job["name"], job["script"], job["timeout_s"], job["threads"]), seen_at=now)
+                job.pop("ended_seen", None)
+                job.pop("swap")
+                note(f"Part B ({key}): started again as {job['call']} after the finished round, on the current code")
+                started()
+            continue
         sig = list(newest([os.path.join(cfg.get("log_dir", "/vol/logs"), job["name"] + ".log"), job["run_dir"]]))
         if sig != job.get("sig"):
             job["sig"], job["seen_at"] = sig, now
@@ -445,6 +462,27 @@ def step(state: dict, cfg: dict, ops) -> None:
                 stop(job["call"])
                 job["status"] = "stalled"
                 note(f"Part B ({key}): stopped, nothing written for {int(now - job['seen_at'])}s")
+                continue
+            # A job keeps the code it began with. A file named swap_<key> in the watch folder asks for
+            # one restart right after the job's next finished round, so the rest of it runs on the
+            # code that is in the code folder now. Nothing of a finished round is lost that way.
+            req = os.path.join(cfg["watch_dir"], f"swap_{key}")
+            if os.path.exists(req):
+                log_path = os.path.join(cfg.get("log_dir", "/vol/logs"), job["name"] + ".log")
+                seen = {"starts": count_starts([log_path]), "rounds": rounds_done(log_path)}
+                asked = job.setdefault("swap", seen)
+                if seen["starts"] != asked["starts"]:
+                    os.replace(req, req + ".done")
+                    job.pop("swap")
+                    note(f"Part B ({key}): it began again since the swap was asked for, so it already runs the current code. Request dropped")
+                elif seen["rounds"] > asked["rounds"]:
+                    # Stop now, start at a later poll: by then the stopped machine is gone, and the
+                    # new one gets a current view of storage with the finished round in it.
+                    stop(job["call"])
+                    asked["stopped_at"] = now
+                    os.replace(req, req + ".done")
+                    note(f"Part B ({key}): a round finished, stopped it to start it again on the current code")
+                    started()
             continue
         if not confirmed(job, res):
             continue

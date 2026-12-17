@@ -211,7 +211,17 @@ def part_chain(code, src, t):
            "--pure", next(c for c in lg["cheaters"] if c["name"] == "pure")["path"],
            "--rounds", "1", "--adv_coef", "0.3", "--cheater_steps", "16384", "--num_processes", "4",
            "--games_train", "200", "--games_val", "60", "--games_test", "60", "--det_max_epochs", "1", "--parallel", "8"]
-    env = dict(os.environ, SELFPLAY_SAVE_ITERS="1")
+    # This job's own view of the status file ages while the check runs, so the two real calls
+    # switch the out-of-date-storage check off. A call with an old status file comes first and
+    # must end at once with code 75 and leave the run folder alone.
+    old_status = f"{t}/old_status.txt"
+    with open(old_status, "w") as f:
+        f.write("checked 2020-01-01 00:00:00Z\n")
+    before = sorted(os.listdir(run))
+    r = subprocess.run(cmd, cwd=REPO, env=dict(os.environ, CHAIN_STATUS_FILE=old_status), capture_output=True, text=True)
+    say(f"call with an old status file ended with code {r.returncode}: {r.stdout.strip()[:160]}")
+    stale_ok = r.returncode == 75 and "not starting" in r.stdout and sorted(os.listdir(run)) == before
+    env = dict(os.environ, SELFPLAY_SAVE_ITERS="1", CHAIN_STATUS_FILE=f"{t}/no_such_file")
 
     def go():
         return subprocess.Popen(cmd, cwd=REPO, env=env, stdout=open(f"{t}/d.out", "a"), stderr=subprocess.STDOUT, start_new_session=True)
@@ -234,7 +244,7 @@ def part_chain(code, src, t):
     rows = open(f"{run}/heldout.csv").read().strip().splitlines()
     say(f"heldout.csv rows: {len(rows) - 1}, with the joint cheater: {sum(1 for r in rows if name in r)}")
     ok &= any(name in r for r in rows)
-    return ok
+    return ok and stale_ok
 
 
 if __name__ == "__main__":

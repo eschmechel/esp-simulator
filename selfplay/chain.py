@@ -32,6 +32,28 @@ def aside(path: str) -> None:
         os.rename(path, dst)
 
 
+def storage_is_old(path: str, max_age_s: float, now: float) -> str:
+    """Why this machine's view of storage looks out of date, or "" when it looks current.
+
+    A job on Modal sees storage as it was when its machine started. A machine that was already
+    up can be handed a new job and then misses what was written since. The supervisor rewrites
+    its status file every two minutes, so an old status file means an old view. Anything that
+    cannot be read counts as current: this check must never be the reason a run does not start.
+    """
+    try:
+        if not os.path.exists(path):
+            return ""
+        with open(path) as f:
+            first = f.readline().strip()
+        if not first.startswith("checked "):
+            return ""
+        import calendar
+        age = now - calendar.timegm(time.strptime(first[len("checked "):], "%Y-%m-%d %H:%M:%SZ"))
+        return f"the supervisor's status file is {int(age)} s old" if age > max_age_s else ""
+    except Exception:
+        return ""
+
+
 def league(run: str):
     p = os.path.join(run, "league.json")
     if not os.path.exists(p):
@@ -58,6 +80,12 @@ def main() -> None:
     p.add_argument("--skip_optimal", action="store_true")
     a = p.parse_args()
     run, py = os.path.abspath(a.run_dir), sys.executable
+    why = storage_is_old(os.environ.get("CHAIN_STATUS_FILE", "/vol/watch/status.txt"),
+                         float(os.environ.get("CHAIN_STATUS_MAX_AGE_S", "900")), time.time())
+    if why:
+        # Ends within seconds, which the supervisor treats as a failed start and tries again later on a new machine.
+        print(f"[chain] not starting: this machine's view of storage is out of date ({why})", flush=True)
+        sys.exit(75)
     par = ["--parallel", str(a.parallel)]
     sizes = ["--games_train", str(a.games_train), "--games_val", str(a.games_val)]
     det = ["--det_max_epochs", str(a.det_max_epochs)]
