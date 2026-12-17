@@ -5,8 +5,9 @@ Apache License 2.0.
 
 Order: bootstrap, rounds, matched baseline, joint baseline, held-out scoring. Each step is
 skipped when league.json shows it finished. A folder left by a step that was cut off is
-moved aside (never deleted) before the step runs again. Rounds are the exception: they run
-through round_resume.py, which carries on inside a round that was cut off.
+moved aside (never deleted) before the step runs again. Rounds and the joint baseline are
+the exceptions: they run through round_resume.py and joint_resume.py, which carry on from
+where they were cut off.
 
     python chain.py --run_dir /vol/runs/pilot_s0 --honest H.zip --pure C.zip --rounds 3
 """
@@ -88,8 +89,12 @@ def main() -> None:
 
     joint = f"joint_l{a.adv_coef:g}"
     if joint not in [h["name"] for h in league(run)["heldout"]]:
-        aside(os.path.join(run, "baselines", "joint"))
-        sh([py, "-m", "selfplay.baseline", "--run_dir", run, "--joint", "--num_processes", str(a.num_processes),
+        # joint_resume.py saves along the way and goes on from its last save. A folder without
+        # its progress file comes from a run that cannot be picked up.
+        jdir = os.path.join(run, "baselines", "joint")
+        if not os.path.exists(os.path.join(jdir, "train_progress.json")):
+            aside(jdir)
+        sh([py, "-u", os.path.join(HERE, "joint_resume.py"), "--run_dir", run, "--joint", "--num_processes", str(a.num_processes),
             "--seed", str(a.seed)] + par)
 
     if not a.skip_optimal and "optimal" not in [h["name"] for h in league(run)["heldout"]]:

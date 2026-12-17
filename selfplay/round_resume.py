@@ -8,7 +8,8 @@ small `progress.json` in the round's folder. It records each part as it finishes
 cheater step, each data file, the detector step. When a rented machine is taken back in
 the middle of a round and the job runs again, finished parts are checked and reused, and
 only the part that was cut off is redone. Leftovers of that part are moved aside, never
-deleted.
+deleted. Cheater training saves along the way (see train_resume.py), so a cut there costs
+the minutes since its last save, not the whole step.
 
 A part is reused only if its files pass a check: the cheater file is a whole zip, each data
 file loads and has one row per game. Settings are stored too, and a round started with other
@@ -22,6 +23,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import shutil
 import sys
 import time
 import zipfile
@@ -33,6 +35,10 @@ import numpy as np  # noqa: E402
 from selfplay import common as C  # noqa: E402
 from selfplay import eval as E  # noqa: E402
 from selfplay import round as R  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import train_resume as T  # noqa: E402
 
 KEYS = ["adv_coef", "cheater_steps", "num_processes", "n_steps", "games_train", "games_val",
         "pool_frac", "det_max_epochs", "seed"]
@@ -72,6 +78,43 @@ def data_ok(path: str, games: int) -> bool:
         return all(len(np.load(path.replace(".npy", f"{s}.npy"), mmap_mode="r")) == games for s in SIDES)
     except Exception:
         return False
+
+
+def cheater_step(league, run_dir, k, args, log):
+    """`selfplay.round.cheater_step` with saves along the way: same call, same seed, same result when uncut."""
+    rdir = os.path.join(run_dir, f"round_{k}")
+    prev_c = next(c for c in league["cheaters"] if c["name"] == f"C{k - 1}")
+    prev_d = next(d for d in league["detectors"] if d["name"] == f"D{k - 1}")
+    per_iter = args.n_steps * args.num_processes
+    iters = max(1, -(-args.cheater_steps // per_iter))  # ceil
+    train_dir = os.path.join(rdir, "cheater_train")
+    base = [
+        C.python(), C.script("train_adversarial_agent.py"),
+        "--mixed", "--cls_type", league["cls_type"],
+        "--accelerator", args.accelerator,
+        "--num_processes", str(args.num_processes),
+        "--n_steps", str(args.n_steps),
+        "--adv_coef", str(args.adv_coef),
+        "--checkpoint_normal", league["honest"]["path"],
+    ] + C.env_flags(league["env"])
+    ts = T.train(base, train_dir, "cheater", iters, args.n_steps, args.num_processes, args.seed * 1000 + k,
+                 prev_c["path"], prev_d["path"], False, os.path.join(rdir, "logs", "cheater.log"),
+                 f"round {k} cheater training")
+    out = os.path.join(rdir, "cheater.zip")
+    shutil.copy(ts["c"], out)
+    T.clean(ts, train_dir)
+    info = {"steps": iters * per_iter, "seconds": ts["seconds"]}
+    for tag, key in [
+        ("adversary/pred_cheater_mean", "pred_cheater"),
+        ("adversary/ap_classifier_mean", "train_ap"),
+        ("rollout/ep_rew_mean", "train_reward"),
+        ("rollout/ep_len_mean", "train_length"),
+    ]:
+        info[f"{key}_start"], info[f"{key}_end"] = T.first_last(ts, tag)
+    if T.cuts(ts):
+        info["picked_up_at_updates"] = T.cuts(ts)
+    log(f"cheater C{k}: D{k - 1} mean P(cheat) {info['pred_cheater_start']} -> {info['pred_cheater_end']}")
+    return out, info
 
 
 def data_step(league, rdir, k, c_path, args, st, st_path, stamp):
@@ -144,9 +187,11 @@ def main(args) -> None:
         else:
             st.pop("cheater", None)
             st.pop("data", None)
-            aside(rdir, [os.path.join(rdir, n) for n in ("cheater_train", "cheater.zip", "data", "detector_train", "detector.ckpt")]
-                  + [os.path.join(rdir, "logs", "cheater.log")], stamp)
-            c_path, c_info = R.cheater_step(league, run_dir, k, args, log)
+            # Training that saved along the way goes on from its last save; anything else is a leftover.
+            keep = T.has_progress(os.path.join(rdir, "cheater_train"))
+            aside(rdir, [os.path.join(rdir, n) for n in ("cheater.zip", "data", "detector_train", "detector.ckpt")]
+                  + ([] if keep else [os.path.join(rdir, "cheater_train"), os.path.join(rdir, "logs", "cheater.log")]), stamp)
+            c_path, c_info = cheater_step(league, run_dir, k, args, log)
             if not zip_ok(c_path):
                 raise RuntimeError(f"{c_path} is not a whole zip")
             st["cheater"] = {"path": c_path, "info": c_info}
