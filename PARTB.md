@@ -41,7 +41,8 @@ rounds.
   drops below the last round's number. If the detector learned, `ap_vs_new` climbs back above `ap_prev_vs_new`.
 - `train_pred_start` / `train_pred_end`: mean P(cheat) the frozen D(k-1) gave the cheater at the start and end of the
   cheater step. Falling means the cheater found a way past it.
-- `rel_reward`: C(k) reward over the pure cheater's. Shows how much cheating it gave up to hide.
+- `rel_reward`: (C(k) reward minus honest) over (pure cheater minus honest). Share of the cheating advantage C(k)
+  kept: 1 is full cheat, 0 is no better than honest.
 - `omega_mean`: mean ω over 100 test games.
 - `ap_vs_pure`: catches forgetting of the plain cheater.
 
