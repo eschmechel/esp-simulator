@@ -15,7 +15,8 @@ Cheats in the test, 2,000 games each on the test seeds, none seen by any detecto
   toggle        the honest agent, switched to the ESP cheater for 25% or 50% of each game
   other runs    round cheaters and held-out cheaters saved by the first 100M run and by the
                 pilot run. The pilot's agents are weaker, so their games differ in more than
-                the cheat.
+                the cheat. For a rerun on the pilot agents, swap the two with --old_tag,
+                --old_what, --other_tag and --other_what.
 
 For reference the table also has the rerun's own cheaters, which its detectors did train on.
 
@@ -90,6 +91,10 @@ def main() -> None:
     ap.add_argument("--run_dir", required=True, help="the run whose detectors are tested")
     ap.add_argument("--old", default="", help="an earlier run on the same base agents")
     ap.add_argument("--pilot", default="", help="a run on other base agents")
+    ap.add_argument("--old_tag", default="first100M", help="short name of --old in the tables")
+    ap.add_argument("--old_what", default="first 100M run", help="how --old is described")
+    ap.add_argument("--other_tag", default="pilot", help="short name of --pilot in the tables")
+    ap.add_argument("--other_what", default="pilot run", help="how --pilot is described")
     ap.add_argument("--partial_dir", default="", help="folder of unseen_train.py with final.zip")
     ap.add_argument("--partial_radius", type=int, default=2, help="the radius that cheater trained at")
     ap.add_argument("--out_dir", required=True)
@@ -166,7 +171,7 @@ def main() -> None:
 
     # ---------------------------------------------------------------- 2. who is scored
     cheaters = [(n, lab, p, "new") for n, lab, p in new]
-    for tag, run, what in (("first100M", a.old, "first 100M run"), ("pilot", a.pilot, "pilot run")):
+    for tag, run, what in ((a.old_tag, a.old, a.old_what), (a.other_tag, a.pilot, a.other_what)):
         other = load(run) if run else None
         if other is None:
             continue
@@ -176,9 +181,9 @@ def main() -> None:
         for h in other.get("heldout", []):
             if os.path.exists(h["data"]["test"]):
                 cheaters.append((f"{tag}_{h['name']}", f"{what}, held-out {h['name']}", h["data"]["test"], "other_run"))
-        if tag == "pilot":
+        if run == a.pilot:
             p = entry(other["cheaters"], "pure")
-            cheaters.append(("pilot_pure", "pilot run, plain ESP cheater", p["data"]["test"], "other_run"))
+            cheaters.append((f"{tag}_pure", f"{what}, plain ESP cheater", p["data"]["test"], "other_run"))
     for c in league["cheaters"]:
         if os.path.exists(c["data"]["test"]):
             cheaters.append((f"own_{c['name']}", f"this run, {c['name']}", c["data"]["test"], "trained_on"))
@@ -187,8 +192,8 @@ def main() -> None:
     detectors = [(f"rerun_{d['name']}", d["path"]) for d in league["detectors"] if os.path.exists(d["path"])]
     old = load(a.old) if a.old else None
     if old is not None:
-        detectors += [(f"first100M_{d['name']}", d["path"]) for d in old["detectors"] if os.path.exists(d["path"])]
-        detectors += [(f"first100M_{b['name']}", b["path"]) for b in old.get("baselines", [])
+        detectors += [(f"{a.old_tag}_{d['name']}", d["path"]) for d in old["detectors"] if os.path.exists(d["path"])]
+        detectors += [(f"{a.old_tag}_{b['name']}", b["path"]) for b in old.get("baselines", [])
                       if b["path"].endswith(".ckpt") and os.path.exists(b["path"])]
 
     # ---------------------------------------------------------------- 3. scores

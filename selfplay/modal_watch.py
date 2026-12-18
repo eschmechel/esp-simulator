@@ -22,7 +22,7 @@ import modal
 
 IMAGE_ID = os.environ.get("PARTB_IMAGE_ID", "im-gnvkMcJLN9nSys0qsWVUIl")
 
-app = modal.App("partb-watch")
+app = modal.App(os.environ.get("PARTB_WATCH_APP", "partb-watch"))
 image = modal.Image.from_id(IMAGE_ID)
 vol = modal.Volume.from_name("partb", create_if_missing=True)
 

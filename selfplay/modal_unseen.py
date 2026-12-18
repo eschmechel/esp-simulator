@@ -19,7 +19,7 @@ import modal
 
 IMAGE_ID = os.environ.get("PARTB_IMAGE_ID", "im-gnvkMcJLN9nSys0qsWVUIl")
 
-app = modal.App("partb-unseen")
+app = modal.App(os.environ.get("PARTB_UNSEEN_APP", "partb-unseen"))
 image = modal.Image.from_id(IMAGE_ID)
 vol = modal.Volume.from_name("partb", create_if_missing=True)
 
