@@ -137,6 +137,10 @@ def main() -> None:
     seeds_match = seeds[:n_check] == list(range(lo, lo + n_check))
 
     trained = os.path.join(a.partial_dir, "final.zip") if a.partial_dir else ""
+    if os.environ.get("UNSEEN_REQUIRE_PARTIAL") and not os.path.exists(trained):
+        # The training finished, so a missing file means this container has an old view of storage.
+        print(f"[unseen] {trained} is not in this view of storage", flush=True)
+        sys.exit(75)
     r = a.partial_radius
     new = []  # (name, label, path)
     if trained and os.path.exists(trained):

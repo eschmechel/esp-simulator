@@ -88,7 +88,12 @@ def step(state: dict, cfg: dict, ops) -> None:
 
     def start(key: str) -> None:
         j, c = state[key], cfg[key]
-        j["call"] = ops.spawn(c["name"], c["script"], c["timeout_s"], c["threads"])
+        script = c["script"]
+        if key == "test" and state["train"]["status"] == "done":
+            # The test then refuses to run from a view of storage that lacks the trained cheater.
+            script = "export UNSEEN_REQUIRE_PARTIAL=1\n" + script
+        j.pop("ended_seen", None)
+        j["call"] = ops.spawn(c["name"], script, c["timeout_s"], c["threads"])
         j["spawns"] += 1
         j["status"], j["started_at"] = "running", now
         note(f"{key}: started as {j['call']} (start {j['spawns']})")
@@ -106,6 +111,9 @@ def step(state: dict, cfg: dict, ops) -> None:
         if code == 0 and os.path.exists(c["done_file"]):
             j["status"] = "done"
             note(f"{key}: finished")
+        elif code == 0 and not j.get("ended_seen"):
+            # Its files can take a moment to show up here. Look once more at the next check.
+            j["ended_seen"] = now
         elif j["spawns"] < cfg["max_spawns"]:
             j["status"] = "retry"
             note(f"{key}: ended with code {code} and no result file, starting it again at the next check")
