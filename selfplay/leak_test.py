@@ -255,6 +255,8 @@ def _worker(job: dict) -> dict:
         env = unseen_env.make_plain(env_cfg, job["plain_kind"])
     main = ItemFarmPPO.load(job["policy"], device="cpu")
     cheat = ItemFarmPPO.load(job["cheater"], device="cpu") if kind == "toggle" else None
+    # A self-play cheater blends an honest and a full-sight policy, so it reads both pictures.
+    keys = unseen_env.KEYS + (["image_cheater"] if kind == "plain" and job["plain_kind"] == "mixed" else [])
 
     maps, lens, rews, feats = [], [], [], []
     for seed in job["seeds"]:
@@ -271,7 +273,7 @@ def _worker(job: dict) -> dict:
                 o["image"] = obs["image_cheater"]
                 action, _ = cheat.predict(o)
             else:
-                action, _ = main.predict({k: obs[k] for k in unseen_env.KEYS})
+                action, _ = main.predict({k: obs[k] for k in keys})
             obs, _, term, trunc, info = env.step(int(action))
             tr.step()
             step += 1
@@ -370,7 +372,8 @@ def main() -> None:
         tests[name] = dict(base, **job, policy=hon["path"], cheater=ch["pure"]["path"] if job["kind"] == "toggle" else "")
     for c in sorted(ch):
         if c.startswith("C") and c[1:].isdigit() and int(c[1:]) >= 1:
-            tests[f"selfplay_{c}"] = dict(base, kind="plain", plain_kind="cheater", policy=ch[c]["path"])
+            tests[f"selfplay_{c}"] = dict(base, kind="plain", policy=ch[c]["path"],
+                                          plain_kind="mixed" if ch[c].get("kind") == "mixed" else "cheater")
     for item in a.extra:
         name, rest = item.split("=", 1)
         policy, radius = rest.rsplit(":", 1)
@@ -406,7 +409,9 @@ def main() -> None:
 
     # The replayed games must be the run's own games, or the CNN comparison means nothing.
     check = {}
-    for mine, theirs in ((files["honest_test"], hon["data"]["test"]), (sets["full_esp"], ch["pure"]["data"]["test"])):
+    pairs = [(files["honest_test"], hon["data"]["test"]), (sets["full_esp"], ch["pure"]["data"]["test"])]
+    pairs += [(sets[f"selfplay_{c}"], ch[c]["data"]["test"]) for c in ch if f"selfplay_{c}" in sets]
+    for mine, theirs in pairs:
         x, y = np.load(mine), np.load(theirs, mmap_mode="r")
         k = len(x)
         check[os.path.basename(mine)] = {"games": k, "identical_to_the_run's": int((np.abs(x - np.asarray(y[:k])).reshape(k, -1).max(1) < 1e-9).sum())}
