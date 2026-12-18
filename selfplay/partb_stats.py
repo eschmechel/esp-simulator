@@ -101,25 +101,23 @@ def catch_at_fpr(
     """Catch rate for players judged on the mean of n games, at a target false-flag rate.
 
     honest_cal sets the cutoff, honest_test measures the false-flag rate actually obtained, cheat
-    gives the catch rate. The three arrays must come from different games. The interval is the
-    2.5 to 97.5 percentile over `reps` resamples of games (all three sets), cutoff refit each time.
+    gives the catch rate. The three arrays must come from different games. Each set is cut into
+    groups of n once; the interval is the 2.5 to 97.5 percentile over `reps` resamples of those
+    groups (all three sets, cutoff refit each time). Where a set was too small for groups without
+    repeats, the groups overlap and the interval is too narrow: `groups_drawn_with_repeats` says so.
     """
     rng = np.random.default_rng(seed)
-
-    def once(hc: np.ndarray, ht: np.ndarray, c: np.ndarray, r: np.random.Generator) -> tuple[float, float, float, bool, int]:
-        gc, rep_c = group_means(hc, n, r)
-        gt, rep_t = group_means(ht, n, r)
-        gx, rep_x = group_means(c, n, r)
-        cut = cutoff_at(gc, fpr)
-        return cut, float((gt > cut).mean()), float((gx > cut).mean()), bool(rep_c or rep_t or rep_x), int(gc.size)
-
-    cut, fp, tp, repeats, n_cal = once(honest_cal, honest_test, cheat, rng)
+    gc, rep_c = group_means(np.asarray(honest_cal, dtype=np.float64), n, rng)
+    gt, rep_t = group_means(np.asarray(honest_test, dtype=np.float64), n, rng)
+    gx, rep_x = group_means(np.asarray(cheat, dtype=np.float64), n, rng)
+    cut = cutoff_at(gc, fpr)
+    fp, tp = float((gt > cut).mean()), float((gx > cut).mean())
+    rank = min(int(np.ceil((1.0 - fpr) * (gc.size + 1))), gc.size) - 1
     boots = np.empty((reps, 2))
     for i in range(reps):
-        hc = honest_cal[rng.integers(0, honest_cal.size, honest_cal.size)]
-        ht = honest_test[rng.integers(0, honest_test.size, honest_test.size)]
-        c = cheat[rng.integers(0, cheat.size, cheat.size)]
-        _, boots[i, 0], boots[i, 1], _, _ = once(hc, ht, c, rng)
+        c = np.partition(gc[rng.integers(0, gc.size, gc.size)], rank)[rank]
+        boots[i, 0] = (gt[rng.integers(0, gt.size, gt.size)] > c).mean()
+        boots[i, 1] = (gx[rng.integers(0, gx.size, gx.size)] > c).mean()
     lo, hi = np.percentile(boots[:, 1], [2.5, 97.5])
     flo, fhi = np.percentile(boots[:, 0], [2.5, 97.5])
     return {
@@ -130,11 +128,33 @@ def catch_at_fpr(
         "false_flags_interval": [round(float(flo), 5), round(float(fhi), 5)],
         "caught": round(tp, 4),
         "caught_interval": [round(float(lo), 4), round(float(hi), 4)],
-        "calibration_groups": n_cal,
+        "calibration_groups": int(gc.size),
+        "test_groups": int(gt.size),
+        "cheater_groups": int(gx.size),
         # fewer than 10 calibration groups above the cutoff means the cutoff itself is a guess
-        "cutoff_resolved": bool(fpr * (n_cal + 1) >= 10),
-        "groups_drawn_with_repeats": repeats,
+        "cutoff_resolved": bool(fpr * (gc.size + 1) >= 10),
+        "groups_drawn_with_repeats": bool(rep_c or rep_t or rep_x),
     }
+
+
+# ---------------------------------------------------------------------------------------------
+# reading a Modal run on another machine
+# ---------------------------------------------------------------------------------------------
+def remap_league(league, vol_root: str):
+    """Rewrite every '/vol/...' path inside a league.json (any depth) to live under vol_root."""
+    if not vol_root:
+        return league
+
+    def walk(x):
+        if isinstance(x, str):
+            return os.path.join(vol_root, x[len("/vol/"):]) if x.startswith("/vol/") else x
+        if isinstance(x, list):
+            return [walk(v) for v in x]
+        if isinstance(x, dict):
+            return {k: walk(v) for k, v in x.items()}
+        return x
+
+    return walk(league)
 
 
 # ---------------------------------------------------------------------------------------------

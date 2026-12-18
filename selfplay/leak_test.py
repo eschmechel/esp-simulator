@@ -324,6 +324,7 @@ def _worker(job: dict) -> dict:
         if cheat is not None:
             cheat.set_random_seed(0)
             sched = np.random.default_rng([int(seed), 7]).random(512) < job["share"]
+        noise = np.random.default_rng([int(seed), 11]) if job.get("eps", 0) > 0 else None
         obs, _ = env.reset(seed=int(seed))
         tr = Trace(env)
         step = 0
@@ -334,6 +335,8 @@ def _worker(job: dict) -> dict:
                 action, _ = cheat.predict(o)
             else:
                 action, _ = main.predict({k: obs[k] for k in keys})
+            if noise is not None and noise.random() < job["eps"]:
+                action = noise.integers(0, env.action_space.n)  # a clumsier honest player (fresh_games.py)
             obs, _, term, trunc, info = env.step(int(action))
             tr.step()
             step += 1
