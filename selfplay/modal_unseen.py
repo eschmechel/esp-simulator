@@ -35,11 +35,12 @@ def wait(cfg: dict, max_polls: int = 10**9) -> dict:
 
     import modal
 
+    env = cfg["environment"]
+    volume = modal.Volume.from_name(cfg["volume"], environment_name=env)
+    volume.reload()  # the code below may have been written moments ago
     sys.path.insert(0, cfg["code_dir"])
     import unseen_wait
 
-    env = cfg["environment"]
-    volume = modal.Volume.from_name(cfg["volume"], environment_name=env)
     target = modal.Function.from_name(cfg["target"][0], cfg["target"][1], environment_name=env)
     transient = {"ConnectionError", "InternalError", "ServiceError", "InternalFailure", "ClientClosed", "AuthError",
                  "GRPCError", "StreamTerminatedError", "DeadlineExceededError", "OSError", "ConnectionResetError"}
