@@ -85,6 +85,12 @@ def main() -> None:
     p.add_argument("--parallel", type=int, default=8)
     p.add_argument("--chunk", type=int, default=CHUNK, help="games per extra file (trial runs: smaller)")
     a = p.parse_args()
+    try:  # what ran, with which settings, on what (Dec 18 audit)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import partb_stats as _PS
+        _PS.write_run_config(a.run_dir, __file__, vars(a))
+    except Exception as _e:  # noqa: BLE001 - the run goes on, but say so loudly
+        print(f"[run_config] NOT WRITTEN: {_e!r}", flush=True)
     run = os.path.abspath(a.run_dir)
 
     snap = {}

@@ -132,7 +132,14 @@ def main() -> None:
     ap.add_argument("--num_envs", type=int, default=8)
     ap.add_argument("--save_every", type=int, default=262_144, help="steps between checkpoints")
     ap.add_argument("--out_dir", required=True)
+    ap.add_argument("--seed", type=int, default=0, help="training seed: environments, torch and numpy")
     a = ap.parse_args()
+    try:  # what ran, with which settings, on what (Dec 18 audit)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import partb_stats as _PS
+        _PS.write_run_config(a.out_dir, __file__, vars(a))
+    except Exception as _e:  # noqa: BLE001 - the run goes on, but say so loudly
+        print(f"[run_config] NOT WRITTEN: {_e!r}", flush=True)
 
     final = os.path.join(a.out_dir, "final.zip")
     if os.path.exists(final) and unseen_train._readable(final):
@@ -144,7 +151,26 @@ def main() -> None:
     ckpt, done = unseen_train.latest_checkpoint(a.out_dir)
 
     coef, power = a.coef, a.power
-    seed = unseen_train.TRAIN_SEED + 500_000 if ckpt is None else unseen_train.TRAIN_SEED + 501_000 + done // 1000
+    settings = {"init": a.init, "coef": coef, "power": power, "steps": a.steps, "num_envs": a.num_envs, "seed": a.seed}
+    train_json = os.path.join(a.out_dir, "train.json")
+    if ckpt is not None:
+        # Dec 18 audit: picking a run up with other settings would quietly mix two experiments.
+        try:
+            with open(train_json) as f:
+                before = json.load(f)
+        except (OSError, ValueError):
+            raise SystemExit(f"[evade] {a.out_dir} has checkpoints but no readable train.json; not picking up")
+        diff = {k: (before.get(k, 0 if k == "seed" else None), v) for k, v in settings.items()
+                if before.get(k, 0 if k == "seed" else None) != v}
+        if diff:
+            raise SystemExit(f"[evade] settings differ from the run in {a.out_dir} (saved, asked): {diff}; not picking up")
+    # Seed 0 keeps the env seeds of the runs before the audit. Other seeds get their own block.
+    base = unseen_train.TRAIN_SEED + 500_000 + a.seed * 10_000
+    seed = base if ckpt is None else base + 1_000 + done // 1000
+    import torch
+
+    torch.manual_seed(a.seed * 1_000_003 + done)
+    np.random.seed((a.seed * 1_000_003 + done) % (2**32))
     vec_env = make_vec_env(lambda: make_env(env_cfg, coef, power), n_envs=a.num_envs, seed=seed,
                            vec_env_cls=SubprocVecEnv)
     if ckpt is None:
@@ -157,8 +183,8 @@ def main() -> None:
         remaining = a.steps - done
     model.tensorboard_log = None
     model.verbose = 0
-    with open(os.path.join(a.out_dir, "train.json"), "w") as f:
-        json.dump({"init": a.init, "coef": coef, "power": power, "steps": a.steps, "num_envs": a.num_envs,
+    with open(train_json, "w") as f:
+        json.dump({**settings, "env_seed_first_start": base,
                    "lr": str(model.learning_rate), "n_steps": model.n_steps, "batch_size": model.batch_size,
                    "n_epochs": model.n_epochs, "ent_coef": model.ent_coef, "gamma": model.gamma}, f, indent=1)
 
@@ -202,8 +228,9 @@ def main() -> None:
     if remaining > 0:
         model.learn(
             total_timesteps=remaining,
-            callback=CallbackList([CheckpointCallback(save_freq=max(1, a.save_every // a.num_envs), save_path=a.out_dir),
-                                   Watch()]),
+            # one step past a rollout's end, so a pick-up loses one step per env and not a whole rollout
+            callback=CallbackList([CheckpointCallback(
+                save_freq=max(1, (a.save_every // a.num_envs // model.n_steps) * model.n_steps + 1), save_path=a.out_dir), Watch()]),
             reset_num_timesteps=ckpt is None,
         )
         model.save(os.path.join(a.out_dir, f"rl_model_{model.num_timesteps}_steps"))

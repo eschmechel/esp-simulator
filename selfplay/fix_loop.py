@@ -123,7 +123,16 @@ def main() -> None:
     p.add_argument("--det_max_epochs", type=int, default=40)
     p.add_argument("--parallel", type=int, default=8)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--val_select", choices=["mix", "own"], default="mix",
+                   help="cheater side of a round detector's validation games: the training mix (default), "
+                        "or only that round's own cheater as in the runs before Dec 18")
     a = p.parse_args()
+    try:  # what ran, with which settings, on what (Dec 18 audit)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import partb_stats as _PS
+        _PS.write_run_config(a.run_dir, __file__, vars(a))
+    except Exception as _e:  # noqa: BLE001 - the run goes on, but say so loudly
+        print(f"[run_config] NOT WRITTEN: {_e!r}", flush=True)
     run, py = os.path.abspath(a.run_dir), sys.executable
     a.src = os.path.abspath(a.src)
     why = storage_is_old(os.environ.get("CHAIN_STATUS_FILE", "/vol/watch/status.txt"),
@@ -169,6 +178,7 @@ def main() -> None:
         nxt = os.path.join(run, f"round_{done + 1}")
         if not os.path.exists(os.path.join(nxt, "progress.json")):
             aside(nxt)
+        os.environ["FIX_VAL_SELECT"] = a.val_select  # read by fix_detector.detector_step in the round process
         sh([py, "-u", os.path.join(HERE, "fix_round.py"), "--run_dir", run, "--rounds", str(a.rounds - done),
             "--adv_coef", str(a.adv_coef), "--cheater_steps", str(a.cheater_steps),
             "--num_processes", str(a.num_processes), "--n_steps", str(a.n_steps), "--seed", str(a.seed),

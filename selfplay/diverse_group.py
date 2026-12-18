@@ -9,7 +9,8 @@ with no detector in the loop, and one detector is trained on the whole group aft
 budget matches the self-play run: members x phases x steps = 3 x 2 x 1,000,000 cheater steps
 against 3 rounds x 2,000,000.
 
-Every member starts from the league's plain cheater (C0) and trains with the same script and
+Every member starts from the league's C0 (the paper's mixed agent: a new gate over the frozen
+cheater and honest policies, starting near one third cheater, so not the plain cheater) and trains with the same script and
 the same penalty form as a self-play cheater (train_adversarial_agent.py --mixed, reward minus
 adv_coef x softplus(logit) at the end of a game). Only the frozen network behind the logit differs:
 
@@ -145,13 +146,20 @@ def main() -> None:
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--test_cut", type=int, default=0, help="score only the first n test games (trials)")
     a = p.parse_args()
+    try:  # what ran, with which settings, on what (Dec 18 audit)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import partb_stats as _PS
+        _PS.write_run_config(a.out_dir, __file__, vars(a))
+    except Exception as _e:  # noqa: BLE001 - the run goes on, but say so loudly
+        print(f"[run_config] NOT WRITTEN: {_e!r}", flush=True)
 
     run_dir, out = os.path.abspath(a.run_dir), os.path.abspath(a.out_dir)
     os.makedirs(out, exist_ok=True)
     league = C.load_league(run_dir)
     env, grid = league["env"], league["env"]["grid_size"]
     threads = int(os.environ.get("FIX_DET_THREADS", "8"))
-    # C0 is the plain cheater in the form the trainer starts from. Its training games are filed under "pure".
+    # C0 is the mixed agent the trainer starts from (a gate over cheater and honest, about one third
+    # cheater at the start). The plain cheater's own training games are filed under "pure".
     c0 = next(c for c in league["cheaters"] if c["name"] == "C0")
     pure = next(c for c in league["cheaters"] if c["name"] == "pure")
     honest = league["honest"]

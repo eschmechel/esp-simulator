@@ -374,10 +374,7 @@ def play(job: dict, seeds: list[int], out: str, workers: int) -> dict:
 # ---------------------------------------------------------------- the test
 
 
-def fast_ap(y: np.ndarray, s: np.ndarray) -> float:
-    yy = y[np.argsort(-s, kind="stable")]
-    hits = np.flatnonzero(yy == 1)
-    return float(((np.arange(len(hits)) + 1) / (hits + 1)).mean())
+from partb_stats import average_precision as fast_ap  # noqa: E402 - tie-safe AP (Dec 18 audit)
 
 
 def auc(sc: np.ndarray, sh: np.ndarray) -> float:
@@ -403,6 +400,12 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--cut", type=int, default=0, help="trial runs: at most this many games per set")
     a = ap.parse_args()
+    try:  # what ran, with which settings, on what (Dec 18 audit)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import partb_stats as _PS
+        _PS.write_run_config(a.out_dir, __file__, vars(a))
+    except Exception as _e:  # noqa: BLE001 - the run goes on, but say so loudly
+        print(f"[run_config] NOT WRITTEN: {_e!r}", flush=True)
     t0 = time.time()
 
     import fix_detector as fd

@@ -4,8 +4,12 @@ Part of the Part B self-play code. Builds on ESP-Simulator by Inkyu Park et al. 
 Apache License 2.0.
 
 This is a round's cheater step (round.py) with both_adv_agent.py in place of the upstream
-trainer: same start (C0, the plain cheater in the form the trainer reads), same frozen
-detector (D0 unless another is named), same steps and settings. The only addition is the
+trainer: same start (C0), same frozen detector (D0 unless another is named), same steps and
+settings. C0 is the paper's mixed agent as construct_mixed_agent.py builds it: a new gate over
+the frozen cheater and the frozen honest policy. The new gate starts near one third cheater,
+two thirds honest (three outputs, softmax, first one is the cheater's weight), so C0 is NOT the
+plain cheater: on test games it takes about 60 steps against the cheater's 51 and the honest
+agent's 71. A cheater trained here can only blend those two frozen policies per state. The only addition is the
 per-step charge for the hidden-information score. With `--leak_coef 0` it is the round's
 cheater step again, which makes the run's own C1 the comparison.
 
@@ -73,6 +77,12 @@ def main() -> None:
     p.add_argument("--n_steps", type=int, default=2048)
     p.add_argument("--seed", type=int, default=0)
     a = p.parse_args()
+    try:  # what ran, with which settings, on what (Dec 18 audit)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import partb_stats as _PS
+        _PS.write_run_config(a.out_dir, __file__, vars(a))
+    except Exception as _e:  # noqa: BLE001 - the run goes on, but say so loudly
+        print(f"[run_config] NOT WRITTEN: {_e!r}", flush=True)
 
     out = os.path.abspath(a.out_dir)
     final = os.path.join(out, "final.zip")
@@ -115,6 +125,9 @@ def main() -> None:
         rec[f"{key}_start"], rec[f"{key}_end"] = T.first_last(ts, tag)
     g = game_rows(games_dir)
     rec["games_logged"] = int(len(g))
+    if rec["games_logged"] == 0:
+        # Dec 18 audit: no logged game means the measure's charge never reached the trainer's log.
+        raise SystemExit(f"[both] no game in {games_dir} carried the hidden-information score; not saving final.zip")
     rec["first_games"], rec["last_games"] = block(g[:2000]), block(g[-2000:])
     with open(os.path.join(out, "train.json.tmp"), "w") as f:
         json.dump(rec, f, indent=1)

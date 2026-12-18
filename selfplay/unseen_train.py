@@ -74,6 +74,12 @@ def main() -> None:
     ap.add_argument("--save_every", type=int, default=262_144, help="steps between checkpoints")
     ap.add_argument("--out_dir", required=True)
     a = ap.parse_args()
+    try:  # what ran, with which settings, on what (Dec 18 audit)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import partb_stats as _PS
+        _PS.write_run_config(a.out_dir, __file__, vars(a))
+    except Exception as _e:  # noqa: BLE001 - the run goes on, but say so loudly
+        print(f"[run_config] NOT WRITTEN: {_e!r}", flush=True)
 
     final = os.path.join(a.out_dir, "final.zip")
     if os.path.exists(final) and _readable(final):
