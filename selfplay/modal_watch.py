@@ -27,6 +27,34 @@ image = modal.Image.from_id(IMAGE_ID)
 vol = modal.Volume.from_name("partb", create_if_missing=True)
 
 
+def _machine_line() -> str:
+    """One log line about the machine Modal handed this job: CPU id, clock, cores and a short speed test.
+
+    Modal hides the CPU's model name on CPU jobs, so the line gives vendor, family and model number
+    instead. The speed test is a fixed Python loop on one core (lower is faster), there to compare machines.
+    """
+    import time
+
+    try:
+        info = {}
+        with open("/proc/cpuinfo") as f:
+            for line in f.read().split("\n\n")[0].splitlines():
+                key, _, val = line.partition(":")
+                info[key.strip()] = val.strip()
+        t = time.perf_counter()
+        acc = 0
+        for i in range(2_000_000):
+            acc += i * i % 7
+        loop = time.perf_counter() - t
+        return (
+            f"[machine] cpu {info.get('vendor_id', '?')} family {info.get('cpu family', '?')} "
+            f"model {info.get('model', '?')} name {info.get('model name', '?')}, {info.get('cpu MHz', '?')} MHz, "
+            f"{os.cpu_count()} cores, one-core loop test {loop:.3f}s"
+        )
+    except Exception as e:  # never let this stop a job
+        return f"[machine] could not read the CPU details: {type(e).__name__}"
+
+
 def _run(name: str, script: str, timeout_s: int, threads: int) -> dict:
     import subprocess
     import time
@@ -40,6 +68,7 @@ def _run(name: str, script: str, timeout_s: int, threads: int) -> dict:
     start = time.time()
     with open(log, "a") as f:
         f.write(f"\n=== {name} start {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} ===\n")
+        f.write(_machine_line() + "\n")
         f.flush()
         try:
             code = subprocess.run(
