@@ -56,8 +56,10 @@ LEAK = ["app_unk_explore", "ret_unk_explore", "mean_du_explore", "app_unk_all", 
         "n_pre_mean", "known_at_prev_share", "greedy_unknown_share", "nearest_overall_share"]
 REST = ["explore_share", "app_known", "both_share", "d_sight_mean", "delay_mean", "post_eff_mean",
         "known_end", "known_rate"]
-FEATS = EFF + LEAK + REST
-GROUPS = {"eff": EFF, "leak": LEAK, "all": FEATS}
+ZS = ["z0", "z1", "z2"]
+RAW = ["num0", "var0", "num1", "var1", "num2", "var2"]  # the parts of the z scores, to add up over a player's games
+FEATS = EFF + LEAK + REST + ZS + RAW
+GROUPS = {"eff": EFF, "leak": LEAK + ZS, "all": EFF + LEAK + REST + ZS}
 
 
 def say(text: str) -> None:
@@ -89,6 +91,59 @@ def dist_to(wall: np.ndarray, target: tuple[int, int]) -> np.ndarray:
     return out
 
 
+_EMPTY: dict = {}
+
+
+def empty_dist(w: int, h: int) -> tuple[list, np.ndarray]:
+    """Action distances on a board with only the outer wall: (inner cells, table[cell, state])."""
+    if (w, h) not in _EMPTY:
+        wall = np.zeros((w, h), dtype=bool)
+        wall[0, :] = wall[-1, :] = wall[:, 0] = wall[:, -1] = True
+        cells = [(x, y) for x in range(1, w - 1) for y in range(1, h - 1)]
+        _EMPTY[(w, h)] = (cells, np.stack([dist_to(wall, c).reshape(-1) for c in cells]).astype(np.float64))
+    return _EMPTY[(w, h)]
+
+
+def leak_stat(tr: dict, unk: np.ndarray) -> list[float]:
+    """The no-training test. Returns num and var for three weightings, in the order of RAW.
+
+    Before each step an honest player knows which inner cells it has not seen (S) and how
+    many items are still out there unseen (m), and nothing else about where they are: the
+    board is dealt at random, so those m items are equally likely to sit on any m cells of S.
+    Its action cannot depend on where they really are. So take any number per cell that is
+    fixed by the player's position, facing and action, here "how much closer did this action
+    bring me to the cell", times a weight for how near the cell is. Summed over the real
+    unseen items it has a known average and spread under honest play: m times the average
+    over S, and the spread of drawing m cells from S without putting them back. Step by step
+    the differences from that average add up to `num`, the spreads to `var`, and
+    num / sqrt(var) is a z score: about 0 give or take 1 for any honest player, however it
+    explores, and above 0 for a player steering toward items it should not know about.
+    """
+    w, h = tr["state"].shape
+    cells, tab = empty_dist(w, h)
+    where = {c: i for i, c in enumerate(cells)}
+    pos = np.asarray(tr["pos"], dtype=int)
+    dirs = np.asarray(tr["dirs"], dtype=int)
+    T = len(tr["acts"])
+    g = tab[:, (pos[:, 0] * h + pos[:, 1]) * 4 + dirs]  # cells, T+1
+    gain = g[:, :-1] - g[:, 1:]
+    seen = np.asarray(tr["seen"], dtype=bool)[:T]
+    uns = ~seen[:, [c[0] for c in cells], [c[1] for c in cells]].T  # cells, T
+    ns = uns.sum(0).astype(float)
+    m = unk.sum(1).astype(float)
+    ok = (m > 0) & (ns > 1)
+    rows = [where[(int(x), int(y))] for x, y in tr["items"]]
+    out = []
+    for power in (0, 1, 2):
+        x = gain / (1.0 + g[:, :-1]) ** power
+        mean = (x * uns).sum(0) / np.maximum(ns, 1)
+        var = np.maximum((x * x * uns).sum(0) / np.maximum(ns, 1) - mean ** 2, 0.0)
+        got = (x[rows, :].T * unk).sum(1)
+        v = m * var * (ns - m) / np.maximum(ns - 1, 1)
+        out += [float((got - m * mean)[ok].sum()), float(v[ok].sum())]
+    return out
+
+
 def _mean(x) -> float:
     x = np.asarray(x, dtype=float)
     x = x[~np.isnan(x)]
@@ -100,7 +155,7 @@ def features(tr: dict) -> np.ndarray:
 
     tr: state (the starting board), items [(x, y)], pos (T+1, 2), dirs (T+1), acts (T),
     kn (T+1, items): whether an honest player would have seen each item's cell by then,
-    kcount (T+1): how many cells it would have seen, reward, optimal.
+    kcount (T+1): how many cells it would have seen, seen (T+1, x, y): which ones, reward, optimal.
     """
     wall = tr["state"] == WALL
     items = [(int(x), int(y)) for x, y in tr["items"]]
@@ -207,6 +262,10 @@ def features(tr: dict) -> np.ndarray:
         "known_end": kc[-1] / wall.size,
         "known_rate": (kc[-1] - kc[0]) / T,
     }
+    raw = leak_stat(tr, unk)
+    f.update(zip(RAW, raw))
+    for i, k in enumerate(ZS):
+        f[k] = raw[2 * i] / np.sqrt(raw[2 * i + 1]) if raw[2 * i + 1] > 0 else 0.0
     return np.array([f[k] for k in FEATS], dtype=np.float32)
 
 
@@ -217,10 +276,11 @@ class Trace:
         self.u = env.unwrapped
         self.items = [(int(x), int(y)) for x, y in self.u.items]
         self.known = self.u.view_mask.copy()
-        self.kn, self.kcount, self.dirs = [], [], []
+        self.kn, self.kcount, self.dirs, self.seen = [], [], [], []
         self._note()
 
     def _note(self) -> None:
+        self.seen.append(self.known.copy())
         self.kn.append([bool(self.known[x, y]) for x, y in self.items])
         self.kcount.append(int(self.known.sum()))
         self.dirs.append(int(self.u.agent_dir))
@@ -233,7 +293,7 @@ class Trace:
         u = self.u
         pos = [tuple(int(v) for v in u.agent_start_pos_cur)] + [tuple(int(v) for v in p) for p in u.log_agent_pos]
         return {"state": np.asarray(u.state_init), "items": self.items, "pos": pos, "dirs": self.dirs,
-                "acts": [int(a) for a in u.log_action], "kn": self.kn, "kcount": self.kcount,
+                "acts": [int(a) for a in u.log_action], "kn": self.kn, "kcount": self.kcount, "seen": self.seen,
                 "reward": float(reward), "optimal": int(u.optimal_steps)}
 
 
@@ -441,6 +501,13 @@ def main() -> None:
         scores[f"tree_{g}"] = fits
         say(f"tree_{g}: {a.fits} fits on {len(names)} numbers per game ({time.time() - t0:.0f}s)")
 
+    # the z scores need no training: the score is the number itself
+    for k in ZS:
+        row = {"honest": feat(files["honest_test"])[:, col[k]], "honest_val": feat(files["honest_val"])[:, col[k]],
+               "pure_val": feat(files["pure_val"])[:, col[k]]}
+        row.update({n: feat(p)[:, col[k]] for n, p in sets.items()})
+        scores[f"stat_{k}"] = [row]
+
     cnn = {"cnn_D0": [det["D0"]["path"]]}
     last = max((d for d in det if d[1:].isdigit()), key=lambda d: int(d[1:]))
     if last != "D0":
@@ -465,7 +532,7 @@ def main() -> None:
         v = np.concatenate([row["honest_val"], row["pure_val"]])
         return (row[n] - v.mean()) / (v.std() + 1e-9)
 
-    for pair in (("cnn_D0", "tree_leak"), ("cnn_D0", "tree_all")):
+    for pair in (("cnn_D0", "tree_leak"), ("cnn_D0", "tree_all"), ("cnn_D0", "stat_z1"), ("tree_eff", "stat_z1")):
         x, y = scores[pair[0]][0], scores[pair[1]][0]
         scores["+".join(pair)] = [{n: z(x, n) + z(y, n) for n in ["honest"] + list(sets)}]
 
@@ -490,12 +557,20 @@ def main() -> None:
         fc = feat(p)
         out["numbers"][n] = {k: round(float(np.nanmean(fc[:, col[k]])), 4) for k in FEATS}
         out["one_number_auroc"][n] = {k: round(auc(fc[:, col[k]], fh[:, col[k]]), 4) for k in FEATS}
+    # how the z scores behave on honest games: the theory says mean 0, and 1% of games above 2.33 if the spread is 1
+    out["stat_honest"] = {k: {"mean": round(float(fh[:, col[k]].mean()), 4), "sd": round(float(fh[:, col[k]].std()), 4),
+                              "share_above_2.33": round(float((fh[:, col[k]] > 2.326).mean()), 4)} for k in ZS}
+    out["stat_sets"] = {n: {k: {"mean": round(float(feat(p)[:, col[k]].mean()), 4), "sd": round(float(feat(p)[:, col[k]].std()), 4),
+                                "share_above_2.33": round(float((feat(p)[:, col[k]] > 2.326).mean()), 4)} for k in ZS}
+                        for n, p in sets.items()}
     out.update(run=a.run_dir, rungs=list(sets), games=metas, replay_check=check, groups=GROUPS,
                trained_on=f"{fd.rows(files['honest_train'])} honest and {fd.rows(files['pure_train'])} plain ESP games, the seeds D0 started from",
                seconds=round(time.time() - t0, 1),
                what="AP and AUROC per game against the honest test games. caughtN is the share of cheaters caught at 1% "
                     "false flags when a player is judged on N games. tree_* are gradient-boosted trees on per-game numbers, "
                     "trained on honest and plain ESP games only. cnn_* are the picture detectors on the same games. "
+                    "stat_z* are the no-training test: how much more the player closed in on items it had not seen "
+                    "than chance allows, as a z score, with nearer cells weighted by 1/(1+distance)^0, 1 or 2. "
                     "one_number_auroc is each number alone: 0.5 is no signal, above 0.5 means higher for the cheater.")
     path = os.path.join(a.out_dir, "leak.json")
     with open(path + ".tmp", "w") as f:
@@ -507,6 +582,7 @@ def main() -> None:
         print(f"\n[leak] {metric:<9}{'':<18}" + "".join(f"{n[:11]:>12}" for n in names))
         for k, e in out["detectors"].items():
             print(f"[leak]   {k:<24}" + "".join(f"{e['mean'][n][metric]:>12.3f}" for n in names))
+    print(f"\n[leak] z scores on honest games: {out['stat_honest']}")
     print(f"\n[leak] wrote {path}")
     print("[leak] all steps finished", flush=True)
 
