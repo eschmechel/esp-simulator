@@ -12,7 +12,8 @@ So the test for one player is a one-sided t test over that player's own games: i
 `num` above zero? Nothing is fitted, and no honest games are needed to set the cutoff.
 
 This script reads the per-game numbers leak_test.py already saved and reports, for groups of
-5, 10, 20 and 50 games per player:
+5, 10, 20 and 50 games per player (or `--sizes`; groups are drawn with replacement from a
+set's games, so sizes near the set's own size lean on the same games more than once):
   - how often honest players are flagged at the t table's 1% cutoff (should be near 1%)
   - how often each cheat type is caught at that cutoff
   - the same with the cutoff set from honest games, next to the baseline CNN detector set the
@@ -44,11 +45,14 @@ def tstat(x: np.ndarray) -> np.ndarray:
 
 
 def main() -> None:
+    global SIZES
     ap = argparse.ArgumentParser("t test on the raw hidden-information number")
     ap.add_argument("--leak_dir", required=True, help="a leak_test.py output folder")
     ap.add_argument("--out_name", default="leak_ttest.json")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--sizes", type=int, nargs="*", default=list(SIZES), help="games per player to try")
     a = ap.parse_args()
+    SIZES = tuple(a.sizes)
     t0 = time.time()
 
     feats = {}
