@@ -320,13 +320,16 @@ def main() -> None:
     for n in names:
         sets["group"].append((n, data[n]["test"]))
     seen = set()
-    for d in a.unseen:
+    for i, d in enumerate(a.unseen):
+        # The first folder is the set "unseen". Each later folder is a set of its own, with names not seen before.
+        kind = "unseen" if i == 0 else f"unseen_{i + 1}"
+        sets.setdefault(kind, [])
         for q in sorted(glob.glob(os.path.join(d, "*_test.npy"))):
             name = os.path.basename(q)[: -len("_test.npy")]
-            if name.startswith("honest") or name in seen or not os.path.exists(q.replace(".npy", "_traj_len.npy")):
+            if name.startswith(("honest", "check")) or name in seen or not os.path.exists(q.replace(".npy", "_traj_len.npy")):
                 continue
             seen.add(name)
-            sets["unseen"].append((name, q))
+            sets[kind].append((name, q))
     honest_test = honest["data"]["test"]
     cutn = a.test_cut or None
     sh_cache = {}
