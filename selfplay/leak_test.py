@@ -394,7 +394,7 @@ def main() -> None:
     ap.add_argument("--run_dir", required=True)
     ap.add_argument("--out_dir", required=True)
     ap.add_argument("--cnn_dir", default="", help="a sweep folder: its pure_fit*.ckpt and spreadC_fit*.ckpt are scored too")
-    ap.add_argument("--extra", nargs="*", default=[], help="more test players: name=policy.zip:radius (radius 0 = full sight)")
+    ap.add_argument("--extra", nargs="*", default=[], help="more test players: name=policy.zip:radius (radius 0 = full sight, mixed = a self-play cheater's form)")
     ap.add_argument("--train_games", type=int, default=10000)
     ap.add_argument("--val_games", type=int, default=2000)
     ap.add_argument("--fits", type=int, default=3)
@@ -441,6 +441,9 @@ def main() -> None:
         policy, radius = rest.rsplit(":", 1)
         if not os.path.exists(policy):
             say(f"{policy} is not in this machine's view of storage, left out")
+            continue
+        if radius == "mixed":  # a policy in the self-play cheaters' form, which reads both pictures
+            tests[name] = dict(base, kind="plain", plain_kind="mixed", policy=policy)
             continue
         tests[name] = (dict(base, kind="partial", radius=int(radius), policy=policy) if int(radius) > 0
                        else dict(base, kind="plain", plain_kind="cheater", policy=policy))
