@@ -398,6 +398,8 @@ def main() -> None:
     ap.add_argument("--train_games", type=int, default=10000)
     ap.add_argument("--val_games", type=int, default=2000)
     ap.add_argument("--fits", type=int, default=3)
+    ap.add_argument("--reps", type=int, default=300, help="resamples for the comparison with cnn_D0")
+    ap.add_argument("--out_name", default="leak.json")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--cut", type=int, default=0, help="trial runs: at most this many games per set")
     a = ap.parse_args()
@@ -532,7 +534,11 @@ def main() -> None:
         v = np.concatenate([row["honest_val"], row["pure_val"]])
         return (row[n] - v.mean()) / (v.std() + 1e-9)
 
-    for pair in (("cnn_D0", "tree_leak"), ("cnn_D0", "tree_all"), ("cnn_D0", "stat_z1"), ("tree_eff", "stat_z1")):
+    # the last three pairs are controls: does any second detector help as much as one built on hidden information?
+    for pair in (("cnn_D0", "tree_leak"), ("cnn_D0", "tree_all"), ("cnn_D0", "stat_z1"), ("tree_eff", "stat_z1"),
+                 ("cnn_D0", "tree_eff"), ("cnn_D0", "cnn_pure"), ("cnn_D0", f"cnn_{last}")):
+        if pair[0] not in scores or pair[1] not in scores or pair[0] == pair[1]:
+            continue
         x, y = scores[pair[0]][0], scores[pair[1]][0]
         scores["+".join(pair)] = [{n: z(x, n) + z(y, n) for n in ["honest"] + list(sets)}]
 
@@ -549,6 +555,42 @@ def main() -> None:
             rows.append(row)
         out["detectors"][k] = {"fits": len(rows), "mean": {n: {m: round(float(np.mean([r[n][m] for r in rows])), 4)
                                                                  for m in ("ap", "auroc", "caught1", "caught5", "caught20")} for n in sets}}
+
+    # Each detector against cnn_D0 on the cheat types it never trained on, with the same resampled games for both.
+    new = [n for n in sets if n != "full_esp" and not n.startswith("partial3")]
+    np.savez_compressed(os.path.join(a.out_dir, "scores_fit0.npz"),
+                        **{f"{k}|{n}": np.asarray(fits[0][n], dtype=np.float32) for k, fits in scores.items() for n in ["honest"] + list(sets)})
+    rng = np.random.default_rng(0)
+    base = scores["cnn_D0"][0]
+    nh = len(base["honest"])
+    draws = [(rng.integers(0, nh, nh), {n: rng.integers(0, len(base[n]), len(base[n])) for n in new},
+              rng.integers(0, nh, (2000, 20)), {n: rng.integers(0, len(base[n]), (2000, 20)) for n in new}) for _ in range(a.reps)]
+
+    def resampled(sc: dict) -> np.ndarray:
+        rows = []
+        for ih, ic, gh, gc in draws:
+            h = sc["honest"][ih]
+            line = np.quantile(h[gh].mean(1), 0.99)
+            aps, c20 = [], []
+            for n in new:
+                c = sc[n][ic[n]]
+                aps.append(fast_ap(np.concatenate([np.ones(len(c)), np.zeros(len(h))]), np.concatenate([c, h])))
+                c20.append(float((c[gc[n]].mean(1) > line).mean()))
+            rows.append(aps + c20)
+        return np.array(rows)
+
+    ref = resampled(base)
+    out["vs_cnn_D0"] = {"types": new, "reps": a.reps}
+    for k, fits in scores.items():
+        r = resampled(fits[0])
+        e = {}
+        for tag, cols in (("ap", slice(0, len(new))), ("caught20", slice(len(new), None))):
+            d = r[:, cols].mean(1) - ref[:, cols].mean(1)
+            e[tag] = {"mean_new_types": round(float(r[:, cols].mean()), 4), "minus_cnn_D0": round(float(d.mean()), 4),
+                      "ci95": [round(float(np.quantile(d, 0.025)), 4), round(float(np.quantile(d, 0.975)), 4)],
+                      "types_above_cnn_D0": int((r[:, cols].mean(0) > ref[:, cols].mean(0)).sum())}
+        out["vs_cnn_D0"][k] = e
+    say(f"compared with cnn_D0 on {len(new)} cheat types, {a.reps} resamples ({time.time() - t0:.0f}s)")
 
     fh = feat(files["honest_test"])
     out["numbers"] = {"honest": {k: round(float(np.nanmean(fh[:, col[k]])), 4) for k in FEATS}}
@@ -572,7 +614,7 @@ def main() -> None:
                     "stat_z* are the no-training test: how much more the player closed in on items it had not seen "
                     "than chance allows, as a z score, with nearer cells weighted by 1/(1+distance)^0, 1 or 2. "
                     "one_number_auroc is each number alone: 0.5 is no signal, above 0.5 means higher for the cheater.")
-    path = os.path.join(a.out_dir, "leak.json")
+    path = os.path.join(a.out_dir, a.out_name)
     with open(path + ".tmp", "w") as f:
         json.dump(out, f, indent=1)
     os.replace(path + ".tmp", path)
@@ -582,6 +624,12 @@ def main() -> None:
         print(f"\n[leak] {metric:<9}{'':<18}" + "".join(f"{n[:11]:>12}" for n in names))
         for k, e in out["detectors"].items():
             print(f"[leak]   {k:<24}" + "".join(f"{e['mean'][n][metric]:>12.3f}" for n in names))
+    print(f"\n[leak] mean over the {len(new)} cheat types no detector here trained on, and the gap to cnn_D0 (first fit of each)")
+    for k, e in out["vs_cnn_D0"].items():
+        if isinstance(e, dict) and "ap" in e:
+            print(f"[leak]   {k:<24} AP {e['ap']['mean_new_types']:.3f} ({e['ap']['minus_cnn_D0']:+.3f}, {e['ap']['ci95'][0]:+.3f} to {e['ap']['ci95'][1]:+.3f})"
+                  f"   caught20 {e['caught20']['mean_new_types']:.3f} ({e['caught20']['minus_cnn_D0']:+.3f}, {e['caught20']['ci95'][0]:+.3f} to {e['caught20']['ci95'][1]:+.3f})"
+                  f"   above cnn_D0 on {e['ap']['types_above_cnn_D0']} of {len(new)} by AP")
     print(f"\n[leak] z scores on honest games: {out['stat_honest']}")
     print(f"\n[leak] wrote {path}")
     print("[leak] all steps finished", flush=True)
