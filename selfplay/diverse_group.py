@@ -151,7 +151,9 @@ def main() -> None:
     league = C.load_league(run_dir)
     env, grid = league["env"], league["env"]["grid_size"]
     threads = int(os.environ.get("FIX_DET_THREADS", "8"))
+    # C0 is the plain cheater in the form the trainer starts from. Its training games are filed under "pure".
     c0 = next(c for c in league["cheaters"] if c["name"] == "C0")
+    pure = next(c for c in league["cheaters"] if c["name"] == "pure")
     honest = league["honest"]
     te = tuple(league["seed_ranges"]["test"])
     names = [f"G{k}" for k in range(1, a.members + 1)]
@@ -199,7 +201,7 @@ def main() -> None:
                 cls[n] = os.path.join(pdir, f"{n}_direction.ckpt")
                 if not os.path.exists(cls[n]):
                     rec["members"].setdefault(n, {})["direction"] = random_direction(
-                        cls[n], grid, a.seed * 1000 + 100 + k, c0["data"]["train"], a.rand_mean, a.rand_std)
+                        cls[n], grid, a.seed * 1000 + 100 + k, pure["data"]["train"], a.rand_mean, a.rand_std)
             say("finished: phase 1 random directions")
         else:
             fit, val = {}, {}
@@ -213,9 +215,9 @@ def main() -> None:
                     continue
                 others = [m for m in names if m != n]
                 share = a.games_fit // len(others)
-                cheat = [(fit[m], share) for m in others] + [(c0["data"]["train"], share)]
+                cheat = [(fit[m], share) for m in others] + [(pure["data"]["train"], share)]
                 vfile = concat([(val[m], a.games_fit_val // len(others)) for m in others]
-                               + [(c0["data"]["val"], a.games_fit_val // len(others))],
+                               + [(pure["data"]["val"], a.games_fit_val // len(others))],
                                os.path.join(pdir, "data", f"{n}_others_val.npy"))
                 r = F.fit([(fit[n], a.games_fit)], cheat, val[n], vfile, cls[n], grid, a.cls_epochs,
                           a.seed * 1000 + ph * 10 + k, threads, f"phase {ph} {n} against the others")
@@ -285,13 +287,13 @@ def main() -> None:
         }
 
     # 4. The group detector: honest games against equal shares of the plain cheater and every member.
-    cheat = F.spread(F.train_files(c0), a.games_train)
+    cheat = F.spread(F.train_files(pure), a.games_train)
     for n in names:
         cheat.append((data[n]["train"], a.games_train))
     n_cheat = sum(k for _, k in cheat)
     hon = F.spread(F.train_files(honest), n_cheat)
     share = a.games_val // (a.members + 1)
-    vfile = concat([(c0["data"]["val"], share)] + [(data[n]["val"], share) for n in names],
+    vfile = concat([(pure["data"]["val"], share)] + [(data[n]["val"], share) for n in names],
                    os.path.join(fdir, "data", "group_val.npy"))
     group = []
     fits = info.setdefault("group_fits", {})
