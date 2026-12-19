@@ -1,0 +1,27 @@
+{
+ "environment": "anticheat-research",
+ "volume": "partb",
+ "self": [
+  "partb-pipe",
+  "pipe"
+ ],
+ "code": {
+  "dir": "/vol/codepipe",
+  "files": []
+ },
+ "watch_dir": "/vol/watch_pipe",
+ "stages": [],
+ "limits": {
+  "partb-pipe/cpu8": 4,
+  "partb-gpu/t4x8": 4
+ },
+ "cap_file": "/vol/watch/cap_usd",
+ "cap_usd": 95.0,
+ "lag_usd": 0.5,
+ "billing_every_s": 600,
+ "poll_s": 120,
+ "max_spawns": 3,
+ "stale_wait_s": 240,
+ "max_stale": 6,
+ "give_up_s": 158400
+}

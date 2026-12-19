@@ -1,0 +1,52 @@
+How to pick Part B's jobs up again after a stop at the spending cap
+Written 2026-12-18 11:47 UTC. Volume: partb. Environment: anticheat-research.
+
+THE CAP
+Elliott's words, 11:40 UTC Dec 18: stop at 95 USD of Modal spend and save the data; he adds money in the
+morning and the jobs start again. Modal's own usage limit is 100 USD.
+Two files hold the cap, both 95.0 now:
+  /watch/cap_usd            read by the pipeline (/watch_pipe) and by the pilot's unseen and four-test waiters
+  /watch_fix_pilot/cap_usd  read by the pilot rerun's guard
+Only the person paying decides the number.
+
+WHAT HAPPENS AT THE CAP
+- Pipeline (/watch_pipe/status.txt): cancels its running jobs, marks them paused_budget, sets overall
+  paused_budget, and its waiter ends. It does not start again by itself.
+- Pilot rerun guard (/watch_fix_pilot/status.txt): stops the rerun, marks it paused_budget, keeps checking,
+  and restarts it by itself once spend is under the number in its cap file.
+- Pilot unseen waiter (/watch_unseen_pilot) and four-test waiter (/watch_narrow_pilot): mark paused_budget and end.
+
+WHAT A STOPPED JOB KEEPS (a restart reruns the same script; nothing is deleted)
+- base64_honest_s1, base64_cheater_s1: a checkpoint about every 1.6M steps in /base64/<agent>_s1. train_base.py
+  goes on from the newest readable one. Loses minutes.
+- sweep_train_partial3/7/9, unseen_train_s1: rl_model_<steps>_steps.zip every 524,288 steps (about 13 min).
+  unseen_train.py goes on from the newest.
+- partb_fix_s1 (fix_loop): finished rounds stay in league.json. Inside a round the cheater training is saved in
+  segments (train_resume.py) and finished game files and detector fits are reused.
+- sweep_main_*, sweep_trained_*, narrow_*, unseen_test_*: each finished game file and fit is reused. Loses the
+  one file or fit in flight.
+- diverse_* (diverse_group.py): each finished phase, game file and fit is reused. Inside a phase the three
+  trainings are saved in segments.
+- prep_s1 (seed_prep.py): short, reruns.
+
+STEPS TO START AGAIN
+1. Check that Modal's usage limit was raised. Write the new cap, a little under it, to both cap files:
+     echo "<number>" > cap_usd
+     modal volume put -e anticheat-research partb cap_usd /watch/cap_usd --force
+     modal volume put -e anticheat-research partb cap_usd /watch_fix_pilot/cap_usd --force
+2. Pipeline: get /watch_pipe/state.json. Set "status" to "waiting". For every stage whose status is
+   "paused_budget" set "status": "pending" and "call": null. Put the file back.
+3. Start a new pipeline waiter with the saved settings in /watch_pipe/cfg.json (its stage list is empty on
+   purpose: the stages come from /watch_pipe/more_stages.json):
+     modal.Function.from_name("partb-pipe", "pipe", environment_name="anticheat-research").spawn(cfg)
+   Keep the spawn argument small. Set cfg["cap_usd"] to the new cap first.
+4. Confirm in /watch_pipe/status.txt that the stages show running again, and read the first lines of each
+   job's log in /logs/<stage name>.log to see that it went on from its saved files.
+5. Pilot waiters, only if they were stopped before finishing: start them again the way they were started
+   (apps partb-unseen-pilot and the four-test waiter), then check /watch_unseen_pilot/status.txt and
+   /watch_narrow_pilot/status.txt.
+Note: the pipeline gives up 44 hours after its first start (11:10 UTC Dec 18), counted from the first start.
+
+STATUS FILES
+/watch_pipe/status.txt (sweep, seed 1, varied cheater groups), /watch_fix_pilot/status.txt,
+/watch_unseen_pilot/status.txt, /watch_narrow_pilot/status.txt

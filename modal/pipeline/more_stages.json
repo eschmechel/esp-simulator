@@ -1,0 +1,919 @@
+[
+ {
+  "name": "sweep_train_partial3",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "adopt": "fc-01MA4CC0F9HDB1GMTCKKY74CDJ",
+  "timeout_s": 12600,
+  "threads": 2,
+  "done_file": "/vol/sweep/final_fix_s0/partial3/final.zip",
+  "needs": [],
+  "needs_files": [],
+  "script": "python /vol/codeunseen/guarded.py 1800 /vol/logs/sweep_train_partial3.log /vol/sweep/final_fix_s0/partial3 -- python -u /vol/codeunseen/unseen_train.py --init /vol/base64_snap/honest_s0_final.zip --league /vol/runs/final_fix_s0/league.json --radius 1 --steps 8000000 --num_envs 16 --save_every 524288 --out_dir /vol/sweep/final_fix_s0/partial3"
+ },
+ {
+  "name": "sweep_train_partial7",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "adopt": "fc-01MA4CC11WR1DPRA3BCDV4WCZR",
+  "timeout_s": 12600,
+  "threads": 2,
+  "done_file": "/vol/sweep/final_fix_s0/partial7/final.zip",
+  "needs": [],
+  "needs_files": [],
+  "script": "python /vol/codeunseen/guarded.py 1800 /vol/logs/sweep_train_partial7.log /vol/sweep/final_fix_s0/partial7 -- python -u /vol/codeunseen/unseen_train.py --init /vol/base64_snap/honest_s0_final.zip --league /vol/runs/final_fix_s0/league.json --radius 3 --steps 8000000 --num_envs 16 --save_every 524288 --out_dir /vol/sweep/final_fix_s0/partial7"
+ },
+ {
+  "name": "sweep_train_partial9",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "adopt": "fc-01MA4CC1KN0ZDZA2W94DMVC28J",
+  "timeout_s": 12600,
+  "threads": 2,
+  "done_file": "/vol/sweep/final_fix_s0/partial9/final.zip",
+  "needs": [],
+  "needs_files": [],
+  "script": "python /vol/codeunseen/guarded.py 1800 /vol/logs/sweep_train_partial9.log /vol/sweep/final_fix_s0/partial9 -- python -u /vol/codeunseen/unseen_train.py --init /vol/base64_snap/honest_s0_final.zip --league /vol/runs/final_fix_s0/league.json --radius 4 --steps 8000000 --num_envs 16 --save_every 524288 --out_dir /vol/sweep/final_fix_s0/partial9"
+ },
+ {
+  "name": "sweep_main_s0",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 18000,
+  "threads": 2,
+  "done_file": "/vol/sweep/final_fix_s0/sweep.json",
+  "needs": [],
+  "needs_files": [
+   "/vol/runs/final_fix_s0/league.json",
+   "/vol/codepipe/sweep_test.py"
+  ],
+  "script": "set -e\nexport SWEEP_LIB=/vol/codeunseen NARROW_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2400 /vol/logs/sweep_main_s0.log /vol/sweep/final_fix_s0 -- python -u /vol/codepipe/sweep_test.py --part main --run_dir /vol/runs/final_fix_s0 --reuse /vol/unseen/final_fix_s0 /vol/narrow/final_fix_s0 --out_dir /vol/sweep/final_fix_s0"
+ },
+ {
+  "name": "sweep_main_pilot",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 18000,
+  "threads": 2,
+  "done_file": "/vol/sweep/pilot_fix_s0/sweep.json",
+  "needs": [],
+  "needs_files": [
+   "/vol/runs/pilot_fix_s0/league.json",
+   "/vol/codepipe/sweep_test.py"
+  ],
+  "script": "set -e\nexport SWEEP_LIB=/vol/codeunseen NARROW_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2400 /vol/logs/sweep_main_pilot.log /vol/sweep/pilot_fix_s0 -- python -u /vol/codepipe/sweep_test.py --part main --run_dir /vol/runs/pilot_fix_s0 --reuse /vol/unseen/pilot_fix_s0 /vol/narrow/pilot_fix_s0 --out_dir /vol/sweep/pilot_fix_s0"
+ },
+ {
+  "name": "sweep_trained_s0",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 5400,
+  "threads": 2,
+  "done_file": "/vol/sweep/final_fix_s0/trained.json",
+  "needs": [
+   "sweep_main_s0",
+   "sweep_train_partial3",
+   "sweep_train_partial7",
+   "sweep_train_partial9"
+  ],
+  "needs_files": [
+   "/vol/sweep/final_fix_s0/partial3/final.zip",
+   "/vol/sweep/final_fix_s0/partial7/final.zip",
+   "/vol/sweep/final_fix_s0/partial9/final.zip",
+   "/vol/sweep/final_fix_s0/sweep.json"
+  ],
+  "script": "set -e\nexport SWEEP_LIB=/vol/codeunseen NARROW_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython -u /vol/codepipe/sweep_test.py --part trained --run_dir /vol/runs/final_fix_s0 --reuse /vol/unseen/final_fix_s0 /vol/narrow/final_fix_s0 --out_dir /vol/sweep/final_fix_s0 --trained partial3_trained=/vol/sweep/final_fix_s0/partial3/final.zip:1 partial5_trained=/vol/unseen/final_fix_s0/partial5/final.zip:2 partial7_trained_own=/vol/sweep/final_fix_s0/partial7/final.zip:3 partial9_trained=/vol/sweep/final_fix_s0/partial9/final.zip:4"
+ },
+ {
+  "name": "sweep_trained_pilot",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 5400,
+  "threads": 2,
+  "done_file": "/vol/sweep/pilot_fix_s0/trained.json",
+  "needs": [
+   "sweep_main_pilot"
+  ],
+  "needs_files": [
+   "/vol/unseen/pilot_fix_s0/partial5/final.zip",
+   "/vol/sweep/pilot_fix_s0/sweep.json"
+  ],
+  "script": "set -e\nexport SWEEP_LIB=/vol/codeunseen NARROW_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython -u /vol/codepipe/sweep_test.py --part trained --run_dir /vol/runs/pilot_fix_s0 --reuse /vol/unseen/pilot_fix_s0 /vol/narrow/pilot_fix_s0 --out_dir /vol/sweep/pilot_fix_s0 --trained partial5_trained=/vol/unseen/pilot_fix_s0/partial5/final.zip:2"
+ },
+ {
+  "name": "base64_honest_s1",
+  "target": [
+   "partb-gpu",
+   "t4x8"
+  ],
+  "timeout_s": 43200,
+  "threads": 2,
+  "usd_per_h": 1.25,
+  "max_spawns": 4,
+  "no_retry_codes": [
+   98
+  ],
+  "needs": [],
+  "needs_files": [
+   "/vol/codepipe/health_guard.py"
+  ],
+  "script": "PYTHONPATH=/app/scripts/grid_world python /vol/code/guarded.py 1500 /vol/logs/base64_honest_s1.log -- python /vol/codepipe/health_guard.py /vol/logs/base64_honest_s1.log /vol/code -- python -u /vol/code/train_base.py  --accelerator gpu --seed 1 --num_processes 64 --num_timesteps 100000000 --checkpoint_freq 25000 --log_dir /vol/base64 --log_name honest_s1"
+ },
+ {
+  "name": "base64_cheater_s1",
+  "target": [
+   "partb-gpu",
+   "t4x8"
+  ],
+  "timeout_s": 43200,
+  "threads": 2,
+  "usd_per_h": 1.25,
+  "max_spawns": 4,
+  "no_retry_codes": [
+   98
+  ],
+  "needs": [],
+  "needs_files": [
+   "/vol/codepipe/health_guard.py"
+  ],
+  "script": "PYTHONPATH=/app/scripts/grid_world python /vol/code/guarded.py 1500 /vol/logs/base64_cheater_s1.log -- python /vol/codepipe/health_guard.py /vol/logs/base64_cheater_s1.log /vol/code -- python -u /vol/code/train_base.py --cheater --accelerator gpu --seed 1 --num_processes 64 --num_timesteps 100000000 --checkpoint_freq 25000 --log_dir /vol/base64 --log_name cheater_s1"
+ },
+ {
+  "name": "prep_s1",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 9000,
+  "threads": 2,
+  "done_file": "/vol/runs/final_s1/fix_data/honest_more2_total_rew.npy",
+  "needs": [
+   "base64_honest_s1",
+   "base64_cheater_s1"
+  ],
+  "needs_files": [
+   "/vol/codepipe/seed_prep.py"
+  ],
+  "script": "set -e\nexport SWEEP_LIB=/vol/codeunseen NARROW_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython -u /vol/codepipe/seed_prep.py --run_dir /vol/runs/final_s1 --tag s1 --seed 1 --honest_dir /vol/base64/honest_s1 --pure_dir /vol/base64/cheater_s1"
+ },
+ {
+  "name": "partb_fix_s1",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 82800,
+  "threads": 2,
+  "max_spawns": 4,
+  "done_file": "/vol/runs/final_fix_s1/fix_metrics.json",
+  "needs": [
+   "prep_s1"
+  ],
+  "needs_files": [
+   "/vol/runs/final_s1/league.json",
+   "/vol/runs/final_s1/baselines/matched/pure_train.npy",
+   "/vol/runs/final_s1/fix_data/honest_more2_total_rew.npy"
+  ],
+  "script": "CHAIN_STATUS_FILE=/vol/watch_pipe/status.txt FIX_DET_THREADS=8 python /vol/codefix/guarded.py 2700 /vol/logs/partb_fix_s1.log /vol/runs/final_fix_s1 -- python -u /vol/codefix/fix_loop.py --run_dir /vol/runs/final_fix_s1 --src /vol/runs/final_s1 --honest_more /vol/runs/final_s1/fix_data/honest_more0.npy /vol/runs/final_s1/fix_data/honest_more1.npy /vol/runs/final_s1/fix_data/honest_more2.npy --honest_more_seeds 6000000-6029999 --rounds 3 --adv_coef 0.3 --cheater_steps 2000000 --num_processes 4 --games_train 20000 --games_val 2000 --det_max_epochs 40 --parallel 8 --seed 1"
+ },
+ {
+  "name": "unseen_train_s1",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 12600,
+  "threads": 2,
+  "done_file": "/vol/unseen/final_fix_s1/partial5/final.zip",
+  "needs": [
+   "prep_s1"
+  ],
+  "needs_files": [
+   "/vol/runs/final_s1/league.json",
+   "/vol/base64_snap/honest_s1_final.zip"
+  ],
+  "script": "python /vol/codeunseen/guarded.py 1800 /vol/logs/unseen_train_s1.log /vol/unseen/final_fix_s1/partial5 -- python -u /vol/codeunseen/unseen_train.py --init /vol/base64_snap/honest_s1_final.zip --league /vol/runs/final_s1/league.json --radius 2 --steps 8000000 --num_envs 16 --save_every 524288 --out_dir /vol/unseen/final_fix_s1/partial5"
+ },
+ {
+  "name": "unseen_test_s1",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 5400,
+  "threads": 2,
+  "done_file": "/vol/unseen/final_fix_s1/unseen_metrics.json",
+  "needs": [
+   "partb_fix_s1",
+   "unseen_train_s1"
+  ],
+  "needs_files": [
+   "/vol/runs/final_fix_s1/fix_metrics.json",
+   "/vol/unseen/final_fix_s1/partial5/final.zip"
+  ],
+  "script": "set -e\nexport SWEEP_LIB=/vol/codeunseen NARROW_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\nUNSEEN_REQUIRE_PARTIAL=1 python -u /vol/codeunseen/unseen_test.py --run_dir /vol/runs/final_fix_s1 --pilot /vol/runs/final_fix_s0 --other_tag seed0 --other_what 'seed 0 rerun' --partial_dir /vol/unseen/final_fix_s1/partial5 --out_dir /vol/unseen/final_fix_s1"
+ },
+ {
+  "name": "narrow_s1",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 7200,
+  "threads": 2,
+  "done_file": "/vol/narrow/final_fix_s1/varied.json",
+  "needs": [
+   "unseen_test_s1"
+  ],
+  "needs_files": [
+   "/vol/unseen/final_fix_s1/unseen_metrics.json",
+   "/vol/codepipe/narrow_test.py"
+  ],
+  "script": "set -e\nexport SWEEP_LIB=/vol/codeunseen NARROW_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython -u /vol/codepipe/narrow_test.py --part replay --run_dir /vol/runs/final_fix_s1 --unseen /vol/unseen/final_fix_s1 --out_dir /vol/narrow/final_fix_s1\npython -u /vol/codepipe/narrow_test.py --part anchor --run_dir /vol/runs/final_fix_s1 --unseen /vol/unseen/final_fix_s1 --out_dir /vol/narrow/final_fix_s1\npython -u /vol/codepipe/narrow_test.py --part varied --run_dir /vol/runs/final_fix_s1 --unseen /vol/unseen/final_fix_s1 --out_dir /vol/narrow/final_fix_s1"
+ },
+ {
+  "name": "sweep_main_s1",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 18000,
+  "threads": 2,
+  "done_file": "/vol/sweep/final_fix_s1/sweep.json",
+  "needs": [
+   "narrow_s1"
+  ],
+  "needs_files": [
+   "/vol/runs/final_fix_s1/league.json",
+   "/vol/codepipe/sweep_test.py"
+  ],
+  "script": "set -e\nexport SWEEP_LIB=/vol/codeunseen NARROW_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2400 /vol/logs/sweep_main_s1.log /vol/sweep/final_fix_s1 -- python -u /vol/codepipe/sweep_test.py --part main --run_dir /vol/runs/final_fix_s1 --reuse /vol/unseen/final_fix_s1 /vol/narrow/final_fix_s1 --out_dir /vol/sweep/final_fix_s1"
+ },
+ {
+  "name": "sweep_trained_s1",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 5400,
+  "threads": 2,
+  "done_file": "/vol/sweep/final_fix_s1/trained.json",
+  "needs": [
+   "sweep_main_s1"
+  ],
+  "needs_files": [
+   "/vol/unseen/final_fix_s1/partial5/final.zip",
+   "/vol/sweep/final_fix_s1/sweep.json"
+  ],
+  "script": "set -e\nexport SWEEP_LIB=/vol/codeunseen NARROW_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython -u /vol/codepipe/sweep_test.py --part trained --run_dir /vol/runs/final_fix_s1 --reuse /vol/unseen/final_fix_s1 /vol/narrow/final_fix_s1 --out_dir /vol/sweep/final_fix_s1 --trained partial5_trained=/vol/unseen/final_fix_s1/partial5/final.zip:2"
+ },
+ {
+  "name": "diverse_s0",
+  "target": [
+   "partb-watch",
+   "cpu8"
+  ],
+  "timeout_s": 28800,
+  "threads": 2,
+  "done_file": "/vol/diverse/final_fix_s0/diverse.json",
+  "needs": [],
+  "needs_files": [
+   "/vol/codepipe/diverse_group.py",
+   "/vol/runs/final_fix_s0/league.json"
+  ],
+  "script": "set -e\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/9767b1b44314bdee22baffff24bfcbfa50060772/selfplay/diverse_group.py\"\nwant = \"71593e39f3c1478ad9a5be33c1534c0512957d39abb926aa5d80a6022e982001\"\np = \"/vol/codepipe/diverse_group.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\nexport SELFPLAY_REPO=/app DIVERSE_LIB=/vol/codefix FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2700 /vol/logs/diverse_s0.log /vol/diverse/final_fix_s0 -- python -u /vol/codepipe/diverse_group.py --run_dir /vol/runs/final_fix_s0 --out_dir /vol/diverse/final_fix_s0 --unseen /vol/unseen/final_fix_s0/data /vol/sweep/final_fix_s0/data --also 'pure_fixed=/vol/sweep/final_fix_s0/pure_fit*.ckpt' 'spread=/vol/sweep/final_fix_s0/spread*_fit*.ckpt' --seed 0\n"
+ },
+ {
+  "name": "diverse_s0_b",
+  "target": [
+   "partb-watch-pilot",
+   "cpu8"
+  ],
+  "timeout_s": 28800,
+  "threads": 2,
+  "done_file": "/vol/diverse/final_fix_s0_b/diverse.json",
+  "needs": [],
+  "needs_files": [
+   "/vol/codepipe/diverse_group.py",
+   "/vol/runs/final_fix_s0/league.json"
+  ],
+  "script": "set -e\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/9767b1b44314bdee22baffff24bfcbfa50060772/selfplay/diverse_group.py\"\nwant = \"71593e39f3c1478ad9a5be33c1534c0512957d39abb926aa5d80a6022e982001\"\np = \"/vol/codepipe/diverse_group.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\nexport SELFPLAY_REPO=/app DIVERSE_LIB=/vol/codefix FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2700 /vol/logs/diverse_s0_b.log /vol/diverse/final_fix_s0_b -- python -u /vol/codepipe/diverse_group.py --run_dir /vol/runs/final_fix_s0 --out_dir /vol/diverse/final_fix_s0_b --unseen /vol/unseen/final_fix_s0/data /vol/sweep/final_fix_s0/data --also 'pure_fixed=/vol/sweep/final_fix_s0/pure_fit*.ckpt' 'spread=/vol/sweep/final_fix_s0/spread*_fit*.ckpt' --seed 1\n"
+ },
+ {
+  "name": "diverse_pilot",
+  "target": [
+   "partb-watch",
+   "cpu8"
+  ],
+  "timeout_s": 28800,
+  "threads": 2,
+  "done_file": "/vol/diverse/pilot_fix_s0/diverse.json",
+  "needs": [],
+  "needs_files": [
+   "/vol/unseen/pilot_fix_s0/unseen_metrics.json",
+   "/vol/codepipe/diverse_group.py",
+   "/vol/runs/pilot_fix_s0/league.json"
+  ],
+  "script": "set -e\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/9767b1b44314bdee22baffff24bfcbfa50060772/selfplay/diverse_group.py\"\nwant = \"71593e39f3c1478ad9a5be33c1534c0512957d39abb926aa5d80a6022e982001\"\np = \"/vol/codepipe/diverse_group.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\nexport SELFPLAY_REPO=/app DIVERSE_LIB=/vol/codefix FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2700 /vol/logs/diverse_pilot.log /vol/diverse/pilot_fix_s0 -- python -u /vol/codepipe/diverse_group.py --run_dir /vol/runs/pilot_fix_s0 --out_dir /vol/diverse/pilot_fix_s0 --unseen /vol/unseen/pilot_fix_s0/data /vol/sweep/pilot_fix_s0/data --also 'pure_fixed=/vol/sweep/pilot_fix_s0/pure_fit*.ckpt' 'spread=/vol/sweep/pilot_fix_s0/spread*_fit*.ckpt' --seed 0\n"
+ },
+ {
+  "name": "diverse_s1",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 28800,
+  "threads": 2,
+  "done_file": "/vol/diverse/final_fix_s1/diverse.json",
+  "needs": [
+   "sweep_main_s1"
+  ],
+  "needs_files": [
+   "/vol/unseen/final_fix_s1/unseen_metrics.json",
+   "/vol/codepipe/diverse_group.py",
+   "/vol/runs/final_fix_s1/league.json"
+  ],
+  "script": "set -e\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/9767b1b44314bdee22baffff24bfcbfa50060772/selfplay/diverse_group.py\"\nwant = \"71593e39f3c1478ad9a5be33c1534c0512957d39abb926aa5d80a6022e982001\"\np = \"/vol/codepipe/diverse_group.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\nexport SELFPLAY_REPO=/app DIVERSE_LIB=/vol/codefix FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2700 /vol/logs/diverse_s1.log /vol/diverse/final_fix_s1 -- python -u /vol/codepipe/diverse_group.py --run_dir /vol/runs/final_fix_s1 --out_dir /vol/diverse/final_fix_s1 --unseen /vol/unseen/final_fix_s1/data /vol/sweep/final_fix_s1/data --also 'pure_fixed=/vol/sweep/final_fix_s1/pure_fit*.ckpt' 'spread=/vol/sweep/final_fix_s1/spread*_fit*.ckpt' --seed 0\n"
+ },
+ {
+  "name": "narrow_pilot",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 7200,
+  "threads": 2,
+  "done_file": "/vol/narrow/pilot_fix_s0/varied.json",
+  "needs": [],
+  "needs_files": [
+   "/vol/unseen/pilot_fix_s0/unseen_metrics.json",
+   "/vol/codepipe/narrow_test.py",
+   "/vol/runs/pilot_fix_s0/league.json"
+  ],
+  "script": "set -e\nexport SWEEP_LIB=/vol/codeunseen NARROW_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython -u /vol/codepipe/narrow_test.py --part replay --run_dir /vol/runs/pilot_fix_s0 --unseen /vol/unseen/pilot_fix_s0 --out_dir /vol/narrow/pilot_fix_s0\npython -u /vol/codepipe/narrow_test.py --part anchor --run_dir /vol/runs/pilot_fix_s0 --unseen /vol/unseen/pilot_fix_s0 --out_dir /vol/narrow/pilot_fix_s0\npython -u /vol/codepipe/narrow_test.py --part varied --run_dir /vol/runs/pilot_fix_s0 --unseen /vol/unseen/pilot_fix_s0 --out_dir /vol/narrow/pilot_fix_s0\n"
+ },
+ {
+  "name": "leak_s0",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 7200,
+  "threads": 2,
+  "done_file": "/vol/leak/final_fix_s0/leak.json",
+  "needs": [],
+  "needs_files": [
+   "/vol/runs/final_fix_s0/league.json",
+   "/vol/sweep/final_fix_s0/partial9/final.zip",
+   "/vol/sweep/final_fix_s0/partial7/final.zip",
+   "/vol/sweep/final_fix_s0/partial3/final.zip",
+   "/vol/sweep/final_fix_s0/sweep.json"
+  ],
+  "script": "set -e\ntest -f /vol/runs/final_fix_s0/league.json || { echo \"[pipe] /vol/runs/final_fix_s0/league.json is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/sweep/final_fix_s0/partial9/final.zip || { echo \"[pipe] /vol/sweep/final_fix_s0/partial9/final.zip is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/sweep/final_fix_s0/partial7/final.zip || { echo \"[pipe] /vol/sweep/final_fix_s0/partial7/final.zip is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/sweep/final_fix_s0/partial3/final.zip || { echo \"[pipe] /vol/sweep/final_fix_s0/partial3/final.zip is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/sweep/final_fix_s0/sweep.json || { echo \"[pipe] /vol/sweep/final_fix_s0/sweep.json is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/14e5b9f7247d208f79fe34f0c15478447801afdd/selfplay/leak_test.py\"\nwant = \"2980b39721f9143d91232f1a839c9b9e3acb1dc0ac81d61389201f68fb2431c3\"\np = \"/vol/codepipe/leak_test.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2700 /vol/logs/leak_s0.log /vol/leak/final_fix_s0 -- python -u /vol/codepipe/leak_test.py --run_dir /vol/runs/final_fix_s0 --out_dir /vol/leak/final_fix_s0 --cnn_dir /vol/sweep/final_fix_s0 --extra partial5_trained=/vol/unseen/final_fix_s0/partial5/final.zip:2 partial3_trained=/vol/sweep/final_fix_s0/partial3/final.zip:1 partial7_trained=/vol/sweep/final_fix_s0/partial7/final.zip:3 partial9_trained=/vol/sweep/final_fix_s0/partial9/final.zip:4\n"
+ },
+ {
+  "name": "leak_pilot",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 7200,
+  "threads": 2,
+  "done_file": "/vol/leak/pilot_fix_s0/leak.json",
+  "needs": [
+   "leak_s0"
+  ],
+  "needs_files": [
+   "/vol/runs/pilot_fix_s0/league.json",
+   "/vol/unseen/pilot_fix_s0/unseen_metrics.json",
+   "/vol/sweep/pilot_fix_s0/sweep.json"
+  ],
+  "script": "set -e\ntest -f /vol/runs/pilot_fix_s0/league.json || { echo \"[pipe] /vol/runs/pilot_fix_s0/league.json is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/unseen/pilot_fix_s0/unseen_metrics.json || { echo \"[pipe] /vol/unseen/pilot_fix_s0/unseen_metrics.json is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/sweep/pilot_fix_s0/sweep.json || { echo \"[pipe] /vol/sweep/pilot_fix_s0/sweep.json is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/14e5b9f7247d208f79fe34f0c15478447801afdd/selfplay/leak_test.py\"\nwant = \"2980b39721f9143d91232f1a839c9b9e3acb1dc0ac81d61389201f68fb2431c3\"\np = \"/vol/codepipe/leak_test.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2700 /vol/logs/leak_pilot.log /vol/leak/pilot_fix_s0 -- python -u /vol/codepipe/leak_test.py --run_dir /vol/runs/pilot_fix_s0 --out_dir /vol/leak/pilot_fix_s0 --cnn_dir /vol/sweep/pilot_fix_s0 --extra partial5_trained=/vol/unseen/pilot_fix_s0/partial5/final.zip:2\n"
+ },
+ {
+  "name": "leak2_s0",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 3600,
+  "threads": 2,
+  "done_file": "/vol/leak/final_fix_s0/leak_ci.json",
+  "needs": [],
+  "needs_files": [
+   "/vol/leak/final_fix_s0/leak.json"
+  ],
+  "script": "set -e\ntest -f /vol/leak/final_fix_s0/leak.json || { echo \"[pipe] /vol/leak/final_fix_s0/leak.json is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/f6b9ead597b1e721c2d63808658f53cbde6c02e9/selfplay/leak_test.py\"\nwant = \"700e31f8037fd893dc27bfe46bd4303dbdf6da50a7b9006cc1875e39e35fe537\"\np = \"/vol/codepipe/leak_test2.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2700 /vol/logs/leak2_s0.log /vol/leak/final_fix_s0 -- python -u /vol/codepipe/leak_test2.py --run_dir /vol/runs/final_fix_s0 --out_dir /vol/leak/final_fix_s0 --cnn_dir /vol/sweep/final_fix_s0 --out_name leak_ci.json --extra partial5_trained=/vol/unseen/final_fix_s0/partial5/final.zip:2 partial3_trained=/vol/sweep/final_fix_s0/partial3/final.zip:1 partial7_trained=/vol/sweep/final_fix_s0/partial7/final.zip:3 partial9_trained=/vol/sweep/final_fix_s0/partial9/final.zip:4\n"
+ },
+ {
+  "name": "leak2_pilot",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 3600,
+  "threads": 2,
+  "done_file": "/vol/leak/pilot_fix_s0/leak_ci.json",
+  "needs": [
+   "leak_pilot"
+  ],
+  "needs_files": [
+   "/vol/leak/pilot_fix_s0/leak.json"
+  ],
+  "script": "set -e\ntest -f /vol/leak/pilot_fix_s0/leak.json || { echo \"[pipe] /vol/leak/pilot_fix_s0/leak.json is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/f6b9ead597b1e721c2d63808658f53cbde6c02e9/selfplay/leak_test.py\"\nwant = \"700e31f8037fd893dc27bfe46bd4303dbdf6da50a7b9006cc1875e39e35fe537\"\np = \"/vol/codepipe/leak_test2.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2700 /vol/logs/leak2_pilot.log /vol/leak/pilot_fix_s0 -- python -u /vol/codepipe/leak_test2.py --run_dir /vol/runs/pilot_fix_s0 --out_dir /vol/leak/pilot_fix_s0 --cnn_dir /vol/sweep/pilot_fix_s0 --out_name leak_ci.json --extra partial5_trained=/vol/unseen/pilot_fix_s0/partial5/final.zip:2\n"
+ },
+ {
+  "name": "leak_t_s0",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 1800,
+  "threads": 2,
+  "done_file": "/vol/leak/final_fix_s0/leak_ttest.json",
+  "needs": [
+   "leak2_s0"
+  ],
+  "needs_files": [
+   "/vol/leak/final_fix_s0/leak_ci.json"
+  ],
+  "script": "set -e\ntest -f /vol/leak/final_fix_s0/leak_ci.json || { echo \"[pipe] /vol/leak/final_fix_s0/leak_ci.json is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/6b0801ec3a133c4df5860f032132f7dc07589324/selfplay/leak_ttest.py\"\nwant = \"42979c5f5a6e60580467a661ffd7b50d383346781c397f6b7f08852164b03dbf\"\np = \"/vol/codepipe/leak_ttest.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\npython /vol/codeunseen/guarded.py 1200 /vol/logs/leak_t_s0.log /vol/leak/final_fix_s0 -- python -u /vol/codepipe/leak_ttest.py --leak_dir /vol/leak/final_fix_s0\n"
+ },
+ {
+  "name": "leak_t_pilot",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 1800,
+  "threads": 2,
+  "done_file": "/vol/leak/pilot_fix_s0/leak_ttest.json",
+  "needs": [
+   "leak2_pilot"
+  ],
+  "needs_files": [
+   "/vol/leak/pilot_fix_s0/leak_ci.json"
+  ],
+  "script": "set -e\ntest -f /vol/leak/pilot_fix_s0/leak_ci.json || { echo \"[pipe] /vol/leak/pilot_fix_s0/leak_ci.json is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/6b0801ec3a133c4df5860f032132f7dc07589324/selfplay/leak_ttest.py\"\nwant = \"42979c5f5a6e60580467a661ffd7b50d383346781c397f6b7f08852164b03dbf\"\np = \"/vol/codepipe/leak_ttest.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\npython /vol/codeunseen/guarded.py 1200 /vol/logs/leak_t_pilot.log /vol/leak/pilot_fix_s0 -- python -u /vol/codepipe/leak_ttest.py --leak_dir /vol/leak/pilot_fix_s0\n"
+ },
+ {
+  "name": "leak_s1",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 7200,
+  "threads": 2,
+  "done_file": "/vol/leak/final_fix_s1/leak_ci.json",
+  "needs": [
+   "sweep_trained_s1"
+  ],
+  "needs_files": [
+   "/vol/runs/final_fix_s1/league.json",
+   "/vol/unseen/final_fix_s1/unseen_metrics.json",
+   "/vol/sweep/final_fix_s1/sweep.json",
+   "/vol/unseen/final_fix_s1/partial5/final.zip"
+  ],
+  "script": "set -e\ntest -f /vol/runs/final_fix_s1/league.json || { echo \"[pipe] /vol/runs/final_fix_s1/league.json is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/unseen/final_fix_s1/unseen_metrics.json || { echo \"[pipe] /vol/unseen/final_fix_s1/unseen_metrics.json is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/sweep/final_fix_s1/sweep.json || { echo \"[pipe] /vol/sweep/final_fix_s1/sweep.json is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/unseen/final_fix_s1/partial5/final.zip || { echo \"[pipe] /vol/unseen/final_fix_s1/partial5/final.zip is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/f6b9ead597b1e721c2d63808658f53cbde6c02e9/selfplay/leak_test.py\"\nwant = \"700e31f8037fd893dc27bfe46bd4303dbdf6da50a7b9006cc1875e39e35fe537\"\np = \"/vol/codepipe/leak_test2.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2700 /vol/logs/leak_s1.log /vol/leak/final_fix_s1 -- python -u /vol/codepipe/leak_test2.py --run_dir /vol/runs/final_fix_s1 --out_dir /vol/leak/final_fix_s1 --cnn_dir /vol/sweep/final_fix_s1 --out_name leak_ci.json --extra partial5_trained=/vol/unseen/final_fix_s1/partial5/final.zip:2\n"
+ },
+ {
+  "name": "leak_t_s1",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 1800,
+  "threads": 2,
+  "done_file": "/vol/leak/final_fix_s1/leak_ttest.json",
+  "needs": [
+   "leak_s1"
+  ],
+  "needs_files": [
+   "/vol/leak/final_fix_s1/leak_ci.json"
+  ],
+  "script": "set -e\ntest -f /vol/leak/final_fix_s1/leak_ci.json || { echo \"[pipe] /vol/leak/final_fix_s1/leak_ci.json is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/6b0801ec3a133c4df5860f032132f7dc07589324/selfplay/leak_ttest.py\"\nwant = \"42979c5f5a6e60580467a661ffd7b50d383346781c397f6b7f08852164b03dbf\"\np = \"/vol/codepipe/leak_ttest.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\npython /vol/codeunseen/guarded.py 1200 /vol/logs/leak_t_s1.log /vol/leak/final_fix_s1 -- python -u /vol/codepipe/leak_ttest.py --leak_dir /vol/leak/final_fix_s1\n"
+ },
+ {
+  "name": "evade_smoke",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 1500,
+  "threads": 2,
+  "done_file": "/vol/evade/smoke/c/final.zip",
+  "needs": [],
+  "needs_files": [],
+  "script": "set -e\ntest -f /vol/base64_snap/cheater_s0_final.zip || { echo \"[pipe] the starting cheater is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/leak_test.py || { echo \"[pipe] leak_test.py is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/364d5692248a766d198541db065b6460cc30ebcf/selfplay/evade_train.py\"\nwant = \"45b0de3a8a9fbe75d80a6fadadccba248bfba85326c9366ed582b4ef40912e44\"\np = \"/vol/codepipe/evade_train.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 900 /vol/logs/evade_smoke.log /vol/evade/smoke/c -- python -u /vol/codepipe/evade_train.py --init /vol/base64_snap/cheater_s0_final.zip --league /vol/runs/final_fix_s0/league.json --coef 0.1 --steps 24000 --save_every 16384 --out_dir /vol/evade/smoke/c\nmv /vol/evade/smoke/c/final.zip /vol/evade/smoke/c/first_final.zip\npython /vol/codeunseen/guarded.py 900 /vol/logs/evade_smoke.log /vol/evade/smoke/c -- python -u /vol/codepipe/evade_train.py --init /vol/base64_snap/cheater_s0_final.zip --league /vol/runs/final_fix_s0/league.json --coef 0.1 --steps 60000 --save_every 16384 --out_dir /vol/evade/smoke/c\n"
+ },
+ {
+  "name": "evade_c003",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 7200,
+  "threads": 2,
+  "done_file": "/vol/evade/final_fix_s0/coef0p03/final.zip",
+  "needs": [],
+  "needs_files": [],
+  "script": "set -e\ntest -f /vol/base64_snap/cheater_s0_final.zip || { echo \"[pipe] the starting cheater is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/leak_test.py || { echo \"[pipe] leak_test.py is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/364d5692248a766d198541db065b6460cc30ebcf/selfplay/evade_train.py\"\nwant = \"45b0de3a8a9fbe75d80a6fadadccba248bfba85326c9366ed582b4ef40912e44\"\np = \"/vol/codepipe/evade_train.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 1800 /vol/logs/evade_c003.log /vol/evade/final_fix_s0/coef0p03 -- python -u /vol/codepipe/evade_train.py --init /vol/base64_snap/cheater_s0_final.zip --league /vol/runs/final_fix_s0/league.json --coef 0.03 --steps 3000000 --out_dir /vol/evade/final_fix_s0/coef0p03\n"
+ },
+ {
+  "name": "evade_c01",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 7200,
+  "threads": 2,
+  "done_file": "/vol/evade/final_fix_s0/coef0p1/final.zip",
+  "needs": [],
+  "needs_files": [],
+  "script": "set -e\ntest -f /vol/base64_snap/cheater_s0_final.zip || { echo \"[pipe] the starting cheater is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/leak_test.py || { echo \"[pipe] leak_test.py is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/364d5692248a766d198541db065b6460cc30ebcf/selfplay/evade_train.py\"\nwant = \"45b0de3a8a9fbe75d80a6fadadccba248bfba85326c9366ed582b4ef40912e44\"\np = \"/vol/codepipe/evade_train.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 1800 /vol/logs/evade_c01.log /vol/evade/final_fix_s0/coef0p1 -- python -u /vol/codepipe/evade_train.py --init /vol/base64_snap/cheater_s0_final.zip --league /vol/runs/final_fix_s0/league.json --coef 0.1 --steps 3000000 --out_dir /vol/evade/final_fix_s0/coef0p1\n"
+ },
+ {
+  "name": "evade_c03",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 7200,
+  "threads": 2,
+  "done_file": "/vol/evade/final_fix_s0/coef0p3/final.zip",
+  "needs": [],
+  "needs_files": [],
+  "script": "set -e\ntest -f /vol/base64_snap/cheater_s0_final.zip || { echo \"[pipe] the starting cheater is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/leak_test.py || { echo \"[pipe] leak_test.py is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/364d5692248a766d198541db065b6460cc30ebcf/selfplay/evade_train.py\"\nwant = \"45b0de3a8a9fbe75d80a6fadadccba248bfba85326c9366ed582b4ef40912e44\"\np = \"/vol/codepipe/evade_train.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 1800 /vol/logs/evade_c03.log /vol/evade/final_fix_s0/coef0p3 -- python -u /vol/codepipe/evade_train.py --init /vol/base64_snap/cheater_s0_final.zip --league /vol/runs/final_fix_s0/league.json --coef 0.3 --steps 3000000 --out_dir /vol/evade/final_fix_s0/coef0p3\n"
+ },
+ {
+  "name": "evade_score_s0",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 5400,
+  "threads": 2,
+  "done_file": "/vol/leak/final_fix_s0/leak_ttest_evade.json",
+  "needs": [
+   "evade_c003",
+   "evade_c01",
+   "evade_c03"
+  ],
+  "needs_files": [
+   "/vol/evade/final_fix_s0/coef0p03/final.zip",
+   "/vol/evade/final_fix_s0/coef0p1/final.zip",
+   "/vol/evade/final_fix_s0/coef0p3/final.zip"
+  ],
+  "script": "set -e\ntest -f /vol/evade/final_fix_s0/coef0p03/final.zip || { echo \"[pipe] /vol/evade/final_fix_s0/coef0p03/final.zip is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/evade/final_fix_s0/coef0p1/final.zip || { echo \"[pipe] /vol/evade/final_fix_s0/coef0p1/final.zip is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/evade/final_fix_s0/coef0p3/final.zip || { echo \"[pipe] /vol/evade/final_fix_s0/coef0p3/final.zip is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/leak_test2.py || { echo \"[pipe] /vol/codepipe/leak_test2.py is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/leak_ttest.py || { echo \"[pipe] /vol/codepipe/leak_ttest.py is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/leak/final_fix_s0/leak_ci.json || { echo \"[pipe] /vol/leak/final_fix_s0/leak_ci.json is not in this machine's view of storage\"; exit 75; }\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2700 /vol/logs/evade_score_s0.log /vol/leak/final_fix_s0 -- python -u /vol/codepipe/leak_test2.py --run_dir /vol/runs/final_fix_s0 --out_dir /vol/leak/final_fix_s0 --cnn_dir /vol/sweep/final_fix_s0 --out_name leak_evade.json --extra partial5_trained=/vol/unseen/final_fix_s0/partial5/final.zip:2 partial3_trained=/vol/sweep/final_fix_s0/partial3/final.zip:1 partial7_trained=/vol/sweep/final_fix_s0/partial7/final.zip:3 partial9_trained=/vol/sweep/final_fix_s0/partial9/final.zip:4 evade_coef0p03=/vol/evade/final_fix_s0/coef0p03/final.zip:0 evade_coef0p1=/vol/evade/final_fix_s0/coef0p1/final.zip:0 evade_coef0p3=/vol/evade/final_fix_s0/coef0p3/final.zip:0\npython /vol/codeunseen/guarded.py 1200 /vol/logs/evade_score_s0.log /vol/leak/final_fix_s0 -- python -u /vol/codepipe/leak_ttest.py --leak_dir /vol/leak/final_fix_s0 --out_name leak_ttest_evade.json\n"
+ },
+ {
+  "name": "evade_c015",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 7200,
+  "threads": 2,
+  "done_file": "/vol/evade/final_fix_s0/coef0p15/final.zip",
+  "needs": [],
+  "needs_files": [],
+  "script": "set -e\ntest -f /vol/base64_snap/cheater_s0_final.zip || { echo \"[pipe] the starting cheater is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/leak_test.py || { echo \"[pipe] leak_test.py is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/364d5692248a766d198541db065b6460cc30ebcf/selfplay/evade_train.py\"\nwant = \"45b0de3a8a9fbe75d80a6fadadccba248bfba85326c9366ed582b4ef40912e44\"\np = \"/vol/codepipe/evade_train.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 1800 /vol/logs/evade_c015.log /vol/evade/final_fix_s0/coef0p15 -- python -u /vol/codepipe/evade_train.py --init /vol/base64_snap/cheater_s0_final.zip --league /vol/runs/final_fix_s0/league.json --coef 0.15 --steps 3000000 --out_dir /vol/evade/final_fix_s0/coef0p15\n"
+ },
+ {
+  "name": "evade_c02",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 7200,
+  "threads": 2,
+  "done_file": "/vol/evade/final_fix_s0/coef0p2/final.zip",
+  "needs": [],
+  "needs_files": [],
+  "script": "set -e\ntest -f /vol/base64_snap/cheater_s0_final.zip || { echo \"[pipe] the starting cheater is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/leak_test.py || { echo \"[pipe] leak_test.py is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/364d5692248a766d198541db065b6460cc30ebcf/selfplay/evade_train.py\"\nwant = \"45b0de3a8a9fbe75d80a6fadadccba248bfba85326c9366ed582b4ef40912e44\"\np = \"/vol/codepipe/evade_train.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 1800 /vol/logs/evade_c02.log /vol/evade/final_fix_s0/coef0p2 -- python -u /vol/codepipe/evade_train.py --init /vol/base64_snap/cheater_s0_final.zip --league /vol/runs/final_fix_s0/league.json --coef 0.2 --steps 3000000 --out_dir /vol/evade/final_fix_s0/coef0p2\n"
+ },
+ {
+  "name": "evade_score_s0_b",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 5400,
+  "threads": 2,
+  "done_file": "/vol/leak/final_fix_s0/leak_ttest_evade2.json",
+  "needs": [
+   "evade_c015",
+   "evade_c02"
+  ],
+  "needs_files": [
+   "/vol/evade/final_fix_s0/coef0p03/final.zip",
+   "/vol/evade/final_fix_s0/coef0p1/final.zip",
+   "/vol/evade/final_fix_s0/coef0p3/final.zip",
+   "/vol/evade/final_fix_s0/coef0p15/final.zip",
+   "/vol/evade/final_fix_s0/coef0p2/final.zip"
+  ],
+  "script": "set -e\ntest -f /vol/evade/final_fix_s0/coef0p15/final.zip || { echo \"[pipe] /vol/evade/final_fix_s0/coef0p15/final.zip is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/evade/final_fix_s0/coef0p2/final.zip || { echo \"[pipe] /vol/evade/final_fix_s0/coef0p2/final.zip is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/evade/final_fix_s0/coef0p03/final.zip || { echo \"[pipe] /vol/evade/final_fix_s0/coef0p03/final.zip is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/evade/final_fix_s0/coef0p1/final.zip || { echo \"[pipe] /vol/evade/final_fix_s0/coef0p1/final.zip is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/evade/final_fix_s0/coef0p3/final.zip || { echo \"[pipe] /vol/evade/final_fix_s0/coef0p3/final.zip is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/leak_test2.py || { echo \"[pipe] /vol/codepipe/leak_test2.py is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/leak_ttest.py || { echo \"[pipe] /vol/codepipe/leak_ttest.py is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/leak/final_fix_s0/leak_ci.json || { echo \"[pipe] /vol/leak/final_fix_s0/leak_ci.json is not in this machine's view of storage\"; exit 75; }\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2700 /vol/logs/evade_score_s0_b.log /vol/leak/final_fix_s0 -- python -u /vol/codepipe/leak_test2.py --run_dir /vol/runs/final_fix_s0 --out_dir /vol/leak/final_fix_s0 --cnn_dir /vol/sweep/final_fix_s0 --out_name leak_evade2.json --extra partial5_trained=/vol/unseen/final_fix_s0/partial5/final.zip:2 partial3_trained=/vol/sweep/final_fix_s0/partial3/final.zip:1 partial7_trained=/vol/sweep/final_fix_s0/partial7/final.zip:3 partial9_trained=/vol/sweep/final_fix_s0/partial9/final.zip:4 evade_coef0p03=/vol/evade/final_fix_s0/coef0p03/final.zip:0 evade_coef0p1=/vol/evade/final_fix_s0/coef0p1/final.zip:0 evade_coef0p3=/vol/evade/final_fix_s0/coef0p3/final.zip:0 evade_coef0p15=/vol/evade/final_fix_s0/coef0p15/final.zip:0 evade_coef0p2=/vol/evade/final_fix_s0/coef0p2/final.zip:0\npython /vol/codeunseen/guarded.py 1200 /vol/logs/evade_score_s0_b.log /vol/leak/final_fix_s0 -- python -u /vol/codepipe/leak_ttest.py --leak_dir /vol/leak/final_fix_s0 --out_name leak_ttest_evade2.json\n"
+ },
+ {
+  "name": "games_needed_s0",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 2400,
+  "threads": 2,
+  "done_file": "/vol/leak/final_fix_s0/leak_ttest_sizes.json",
+  "needs": [
+   "evade_score_s0_b"
+  ],
+  "needs_files": [
+   "/vol/leak/final_fix_s0/leak_ttest_evade2.json"
+  ],
+  "script": "set -e\ntest -f /vol/leak/final_fix_s0/leak_ttest_evade2.json || { echo \"[pipe] /vol/leak/final_fix_s0/leak_ttest_evade2.json is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/leak/final_fix_s0/scores_fit0.npz || { echo \"[pipe] /vol/leak/final_fix_s0/scores_fit0.npz is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nfor name, dest, want in [\n    (\"leak_ttest.py\", \"leak_ttest2.py\", \"a846c8ea593212a9e53a9525c5c3fa8d9219e984537d08b5369dbd50b408d36c\"),\n]:\n    u = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/e93b21039f4a5890c8d57846e96c15dc9a8527ac/selfplay/\" + name\n    p = \"/vol/codepipe/\" + dest\n    if not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n        d = urllib.request.urlopen(u, timeout=30).read()\n        assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch \" + name\n        open(p + \".tmp\", \"wb\").write(d)\n        os.replace(p + \".tmp\", p)\n        print(\"fetched\", name, len(d))\nPY\npython /vol/codeunseen/guarded.py 1500 /vol/logs/games_needed_s0.log /vol/leak/final_fix_s0 -- python -u /vol/codepipe/leak_ttest2.py --leak_dir /vol/leak/final_fix_s0 --out_name leak_ttest_sizes.json --sizes 20 50 100 200 400\n"
+ },
+ {
+  "name": "both_smoke",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 1800,
+  "threads": 8,
+  "done_file": "/vol/both/smoke/coef0p2/final.zip",
+  "needs": [],
+  "needs_files": [],
+  "max_spawns": 1,
+  "script": "set -e\ntest -f /vol/runs/final_fix_s0/league.json || { echo \"[pipe] /vol/runs/final_fix_s0/league.json is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/evade_train.py || { echo \"[pipe] /vol/codepipe/evade_train.py is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/leak_test.py || { echo \"[pipe] /vol/codepipe/leak_test.py is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codefix/train_resume.py || { echo \"[pipe] /vol/codefix/train_resume.py is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nfor name, dest, want in [\n    (\"both_adv_agent.py\", \"both_adv_agent.py\", \"a3d7a19bf410059dc80024d845de5da9d2e7622fbb21b640f5c26b34edcbc076\"),\n    (\"both_train.py\", \"both_train.py\", \"6179270b07c2839c1bcf465b3cb9eaffdc96b45cb54725212588824aac7a9125\"),\n    (\"leak_test.py\", \"leak_test3.py\", \"3fd33194d2ee92087988e96bf1ac3c2be4b3dae23526b67bb4759b7337b8f805\"),\n]:\n    u = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/e93b21039f4a5890c8d57846e96c15dc9a8527ac/selfplay/\" + name\n    p = \"/vol/codepipe/\" + dest\n    if not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n        d = urllib.request.urlopen(u, timeout=30).read()\n        assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch \" + name\n        open(p + \".tmp\", \"wb\").write(d)\n        os.replace(p + \".tmp\", p)\n        print(\"fetched\", name, len(d))\nPY\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app BOTH_LIB=/vol/codefix FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 900 /vol/logs/both_smoke.log /vol/both/smoke/coef0p2 -- python -u /vol/codepipe/both_train.py --run_dir /vol/runs/final_fix_s0 --leak_coef 0.2 --steps 16384 --n_steps 512 --out_dir /vol/both/smoke/coef0p2\n"
+ },
+ {
+  "name": "both_c02",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 14400,
+  "threads": 8,
+  "done_file": "/vol/both/final_fix_s0/coef0p2/final.zip",
+  "needs": [
+   "both_smoke"
+  ],
+  "needs_files": [
+   "/vol/codepipe/both_train.py"
+  ],
+  "script": "set -e\ntest -f /vol/runs/final_fix_s0/league.json || { echo \"[pipe] /vol/runs/final_fix_s0/league.json is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/both_train.py || { echo \"[pipe] /vol/codepipe/both_train.py is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/both_adv_agent.py || { echo \"[pipe] /vol/codepipe/both_adv_agent.py is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/evade_train.py || { echo \"[pipe] /vol/codepipe/evade_train.py is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/leak_test.py || { echo \"[pipe] /vol/codepipe/leak_test.py is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codefix/train_resume.py || { echo \"[pipe] /vol/codefix/train_resume.py is not in this machine's view of storage\"; exit 75; }\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app BOTH_LIB=/vol/codefix FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2700 /vol/logs/both_c02.log /vol/both/final_fix_s0/coef0p2 -- python -u /vol/codepipe/both_train.py --run_dir /vol/runs/final_fix_s0 --leak_coef 0.2 --steps 2000000 --out_dir /vol/both/final_fix_s0/coef0p2\n"
+ },
+ {
+  "name": "both_c03",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 14400,
+  "threads": 8,
+  "done_file": "/vol/both/final_fix_s0/coef0p3/final.zip",
+  "needs": [
+   "both_smoke"
+  ],
+  "needs_files": [
+   "/vol/codepipe/both_train.py"
+  ],
+  "script": "set -e\ntest -f /vol/runs/final_fix_s0/league.json || { echo \"[pipe] /vol/runs/final_fix_s0/league.json is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/both_train.py || { echo \"[pipe] /vol/codepipe/both_train.py is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/both_adv_agent.py || { echo \"[pipe] /vol/codepipe/both_adv_agent.py is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/evade_train.py || { echo \"[pipe] /vol/codepipe/evade_train.py is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/leak_test.py || { echo \"[pipe] /vol/codepipe/leak_test.py is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codefix/train_resume.py || { echo \"[pipe] /vol/codefix/train_resume.py is not in this machine's view of storage\"; exit 75; }\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app BOTH_LIB=/vol/codefix FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2700 /vol/logs/both_c03.log /vol/both/final_fix_s0/coef0p3 -- python -u /vol/codepipe/both_train.py --run_dir /vol/runs/final_fix_s0 --leak_coef 0.3 --steps 2000000 --out_dir /vol/both/final_fix_s0/coef0p3\n"
+ },
+ {
+  "name": "both_score_s0",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 5400,
+  "threads": 2,
+  "done_file": "/vol/leak/final_fix_s0/leak_ttest_both.json",
+  "needs": [
+   "both_c02",
+   "both_c03"
+  ],
+  "needs_files": [
+   "/vol/both/final_fix_s0/coef0p2/final.zip",
+   "/vol/both/final_fix_s0/coef0p3/final.zip"
+  ],
+  "script": "set -e\ntest -f /vol/both/final_fix_s0/coef0p2/final.zip || { echo \"[pipe] /vol/both/final_fix_s0/coef0p2/final.zip is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/both/final_fix_s0/coef0p3/final.zip || { echo \"[pipe] /vol/both/final_fix_s0/coef0p3/final.zip is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/leak_test3.py || { echo \"[pipe] /vol/codepipe/leak_test3.py is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/codepipe/leak_ttest2.py || { echo \"[pipe] /vol/codepipe/leak_ttest2.py is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/leak/final_fix_s0/leak_ci.json || { echo \"[pipe] /vol/leak/final_fix_s0/leak_ci.json is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/runs/final_s0/round_0/cheater.zip || { echo \"[pipe] /vol/runs/final_s0/round_0/cheater.zip is not in this machine's view of storage\"; exit 75; }\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app BOTH_LIB=/vol/codefix FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2700 /vol/logs/both_score_s0.log /vol/leak/final_fix_s0 -- python -u /vol/codepipe/leak_test3.py --run_dir /vol/runs/final_fix_s0 --out_dir /vol/leak/final_fix_s0 --cnn_dir /vol/sweep/final_fix_s0 --out_name leak_both.json --extra partial5_trained=/vol/unseen/final_fix_s0/partial5/final.zip:2 partial3_trained=/vol/sweep/final_fix_s0/partial3/final.zip:1 partial7_trained=/vol/sweep/final_fix_s0/partial7/final.zip:3 partial9_trained=/vol/sweep/final_fix_s0/partial9/final.zip:4 evade_coef0p03=/vol/evade/final_fix_s0/coef0p03/final.zip:0 evade_coef0p1=/vol/evade/final_fix_s0/coef0p1/final.zip:0 evade_coef0p3=/vol/evade/final_fix_s0/coef0p3/final.zip:0 evade_coef0p15=/vol/evade/final_fix_s0/coef0p15/final.zip:0 evade_coef0p2=/vol/evade/final_fix_s0/coef0p2/final.zip:0 start_C0=/vol/runs/final_s0/round_0/cheater.zip:mixed both_coef0p2=/vol/both/final_fix_s0/coef0p2/final.zip:mixed both_coef0p3=/vol/both/final_fix_s0/coef0p3/final.zip:mixed\npython /vol/codeunseen/guarded.py 1500 /vol/logs/both_score_s0.log /vol/leak/final_fix_s0 -- python -u /vol/codepipe/leak_ttest2.py --leak_dir /vol/leak/final_fix_s0 --out_name leak_ttest_both.json --sizes 20 50 100 200 400\n"
+ },
+ {
+  "name": "base64_honest_s2",
+  "target": [
+   "partb-gpu",
+   "t4x8"
+  ],
+  "timeout_s": 43200,
+  "threads": 2,
+  "usd_per_h": 1.25,
+  "max_spawns": 4,
+  "no_retry_codes": [
+   98
+  ],
+  "needs": [],
+  "needs_files": [
+   "/vol/codepipe/health_guard.py"
+  ],
+  "script": "PYTHONPATH=/app/scripts/grid_world python /vol/code/guarded.py 1500 /vol/logs/base64_honest_s2.log -- python /vol/codepipe/health_guard.py /vol/logs/base64_honest_s2.log /vol/code -- python -u /vol/code/train_base.py  --accelerator gpu --seed 2 --num_processes 64 --num_timesteps 100000000 --checkpoint_freq 25000 --log_dir /vol/base64 --log_name honest_s2"
+ },
+ {
+  "name": "base64_cheater_s2",
+  "target": [
+   "partb-gpu",
+   "t4x8"
+  ],
+  "timeout_s": 43200,
+  "threads": 2,
+  "usd_per_h": 1.25,
+  "max_spawns": 4,
+  "no_retry_codes": [
+   98
+  ],
+  "needs": [],
+  "needs_files": [
+   "/vol/codepipe/health_guard.py"
+  ],
+  "script": "PYTHONPATH=/app/scripts/grid_world python /vol/code/guarded.py 1500 /vol/logs/base64_cheater_s2.log -- python /vol/codepipe/health_guard.py /vol/logs/base64_cheater_s2.log /vol/code -- python -u /vol/code/train_base.py --cheater --accelerator gpu --seed 2 --num_processes 64 --num_timesteps 100000000 --checkpoint_freq 25000 --log_dir /vol/base64 --log_name cheater_s2"
+ },
+ {
+  "name": "prep_s2",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 9000,
+  "threads": 2,
+  "done_file": "/vol/runs/final_s2/fix_data/honest_more2_total_rew.npy",
+  "needs": [
+   "base64_honest_s2",
+   "base64_cheater_s2"
+  ],
+  "needs_files": [
+   "/vol/codepipe/seed_prep.py"
+  ],
+  "script": "set -e\nexport SWEEP_LIB=/vol/codeunseen NARROW_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython -u /vol/codepipe/seed_prep.py --run_dir /vol/runs/final_s2 --tag s2 --seed 2 --honest_dir /vol/base64/honest_s2 --pure_dir /vol/base64/cheater_s2"
+ },
+ {
+  "name": "partb_fix_s2",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 82800,
+  "threads": 2,
+  "max_spawns": 4,
+  "done_file": "/vol/runs/final_fix_s2/fix_metrics.json",
+  "needs": [
+   "prep_s2"
+  ],
+  "needs_files": [
+   "/vol/runs/final_s2/league.json",
+   "/vol/runs/final_s2/baselines/matched/pure_train.npy",
+   "/vol/runs/final_s2/fix_data/honest_more2_total_rew.npy"
+  ],
+  "script": "CHAIN_STATUS_FILE=/vol/watch_pipe/status.txt FIX_DET_THREADS=8 python /vol/codefix/guarded.py 2700 /vol/logs/partb_fix_s2.log /vol/runs/final_fix_s2 -- python -u /vol/codefix/fix_loop.py --run_dir /vol/runs/final_fix_s2 --src /vol/runs/final_s2 --honest_more /vol/runs/final_s2/fix_data/honest_more0.npy /vol/runs/final_s2/fix_data/honest_more1.npy /vol/runs/final_s2/fix_data/honest_more2.npy --honest_more_seeds 6000000-6029999 --rounds 3 --adv_coef 0.3 --cheater_steps 2000000 --num_processes 4 --games_train 20000 --games_val 2000 --det_max_epochs 40 --parallel 8 --seed 2"
+ },
+ {
+  "name": "unseen_train_s2",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 12600,
+  "threads": 2,
+  "done_file": "/vol/unseen/final_fix_s2/partial5/final.zip",
+  "needs": [
+   "prep_s2"
+  ],
+  "needs_files": [
+   "/vol/runs/final_s2/league.json",
+   "/vol/base64_snap/honest_s2_final.zip"
+  ],
+  "script": "python /vol/codeunseen/guarded.py 1800 /vol/logs/unseen_train_s2.log /vol/unseen/final_fix_s2/partial5 -- python -u /vol/codeunseen/unseen_train.py --init /vol/base64_snap/honest_s2_final.zip --league /vol/runs/final_s2/league.json --radius 2 --steps 8000000 --num_envs 16 --save_every 524288 --out_dir /vol/unseen/final_fix_s2/partial5"
+ },
+ {
+  "name": "unseen_test_s2",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 5400,
+  "threads": 2,
+  "done_file": "/vol/unseen/final_fix_s2/unseen_metrics.json",
+  "needs": [
+   "partb_fix_s2",
+   "unseen_train_s2"
+  ],
+  "needs_files": [
+   "/vol/runs/final_fix_s2/fix_metrics.json",
+   "/vol/unseen/final_fix_s2/partial5/final.zip"
+  ],
+  "script": "set -e\nexport SWEEP_LIB=/vol/codeunseen NARROW_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\nUNSEEN_REQUIRE_PARTIAL=1 python -u /vol/codeunseen/unseen_test.py --run_dir /vol/runs/final_fix_s2 --pilot /vol/runs/final_fix_s0 --other_tag seed0 --other_what 'seed 0 rerun' --partial_dir /vol/unseen/final_fix_s2/partial5 --out_dir /vol/unseen/final_fix_s2"
+ },
+ {
+  "name": "narrow_s2",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 7200,
+  "threads": 2,
+  "done_file": "/vol/narrow/final_fix_s2/varied.json",
+  "needs": [
+   "unseen_test_s2"
+  ],
+  "needs_files": [
+   "/vol/unseen/final_fix_s2/unseen_metrics.json",
+   "/vol/codepipe/narrow_test.py"
+  ],
+  "script": "set -e\nexport SWEEP_LIB=/vol/codeunseen NARROW_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython -u /vol/codepipe/narrow_test.py --part replay --run_dir /vol/runs/final_fix_s2 --unseen /vol/unseen/final_fix_s2 --out_dir /vol/narrow/final_fix_s2\npython -u /vol/codepipe/narrow_test.py --part anchor --run_dir /vol/runs/final_fix_s2 --unseen /vol/unseen/final_fix_s2 --out_dir /vol/narrow/final_fix_s2\npython -u /vol/codepipe/narrow_test.py --part varied --run_dir /vol/runs/final_fix_s2 --unseen /vol/unseen/final_fix_s2 --out_dir /vol/narrow/final_fix_s2"
+ },
+ {
+  "name": "sweep_main_s2",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 18000,
+  "threads": 2,
+  "done_file": "/vol/sweep/final_fix_s2/sweep.json",
+  "needs": [
+   "narrow_s2"
+  ],
+  "needs_files": [
+   "/vol/runs/final_fix_s2/league.json",
+   "/vol/codepipe/sweep_test.py"
+  ],
+  "script": "set -e\nexport SWEEP_LIB=/vol/codeunseen NARROW_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2400 /vol/logs/sweep_main_s2.log /vol/sweep/final_fix_s2 -- python -u /vol/codepipe/sweep_test.py --part main --run_dir /vol/runs/final_fix_s2 --reuse /vol/unseen/final_fix_s2 /vol/narrow/final_fix_s2 --out_dir /vol/sweep/final_fix_s2"
+ },
+ {
+  "name": "sweep_trained_s2",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 5400,
+  "threads": 2,
+  "done_file": "/vol/sweep/final_fix_s2/trained.json",
+  "needs": [
+   "sweep_main_s2"
+  ],
+  "needs_files": [
+   "/vol/unseen/final_fix_s2/partial5/final.zip",
+   "/vol/sweep/final_fix_s2/sweep.json"
+  ],
+  "script": "set -e\nexport SWEEP_LIB=/vol/codeunseen NARROW_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython -u /vol/codepipe/sweep_test.py --part trained --run_dir /vol/runs/final_fix_s2 --reuse /vol/unseen/final_fix_s2 /vol/narrow/final_fix_s2 --out_dir /vol/sweep/final_fix_s2 --trained partial5_trained=/vol/unseen/final_fix_s2/partial5/final.zip:2"
+ },
+ {
+  "name": "leak_s2",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 7200,
+  "threads": 2,
+  "done_file": "/vol/leak/final_fix_s2/leak_ci.json",
+  "needs": [
+   "sweep_trained_s2"
+  ],
+  "needs_files": [
+   "/vol/runs/final_fix_s2/league.json",
+   "/vol/unseen/final_fix_s2/unseen_metrics.json",
+   "/vol/sweep/final_fix_s2/sweep.json",
+   "/vol/unseen/final_fix_s2/partial5/final.zip"
+  ],
+  "script": "set -e\ntest -f /vol/runs/final_fix_s2/league.json || { echo \"[pipe] /vol/runs/final_fix_s2/league.json is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/unseen/final_fix_s2/unseen_metrics.json || { echo \"[pipe] /vol/unseen/final_fix_s2/unseen_metrics.json is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/sweep/final_fix_s2/sweep.json || { echo \"[pipe] /vol/sweep/final_fix_s2/sweep.json is not in this machine's view of storage\"; exit 75; }\ntest -f /vol/unseen/final_fix_s2/partial5/final.zip || { echo \"[pipe] /vol/unseen/final_fix_s2/partial5/final.zip is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/f6b9ead597b1e721c2d63808658f53cbde6c02e9/selfplay/leak_test.py\"\nwant = \"700e31f8037fd893dc27bfe46bd4303dbdf6da50a7b9006cc1875e39e35fe537\"\np = \"/vol/codepipe/leak_test2.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\nexport SWEEP_LIB=/vol/codeunseen SELFPLAY_REPO=/app FIX_DET_THREADS=8\npython /vol/codeunseen/guarded.py 2700 /vol/logs/leak_s2.log /vol/leak/final_fix_s2 -- python -u /vol/codepipe/leak_test2.py --run_dir /vol/runs/final_fix_s2 --out_dir /vol/leak/final_fix_s2 --cnn_dir /vol/sweep/final_fix_s2 --out_name leak_ci.json --extra partial5_trained=/vol/unseen/final_fix_s2/partial5/final.zip:2\n"
+ },
+ {
+  "name": "leak_t_s2",
+  "target": [
+   "partb-pipe",
+   "cpu8"
+  ],
+  "timeout_s": 1800,
+  "threads": 2,
+  "done_file": "/vol/leak/final_fix_s2/leak_ttest.json",
+  "needs": [
+   "leak_s2"
+  ],
+  "needs_files": [
+   "/vol/leak/final_fix_s2/leak_ci.json"
+  ],
+  "script": "set -e\ntest -f /vol/leak/final_fix_s2/leak_ci.json || { echo \"[pipe] /vol/leak/final_fix_s2/leak_ci.json is not in this machine's view of storage\"; exit 75; }\npython - <<'PY'\nimport hashlib, os, urllib.request\nu = \"https://raw.githubusercontent.com/eschmechel/esp-simulator/6b0801ec3a133c4df5860f032132f7dc07589324/selfplay/leak_ttest.py\"\nwant = \"42979c5f5a6e60580467a661ffd7b50d383346781c397f6b7f08852164b03dbf\"\np = \"/vol/codepipe/leak_ttest.py\"\nif not (os.path.exists(p) and hashlib.sha256(open(p, \"rb\").read()).hexdigest() == want):\n    d = urllib.request.urlopen(u, timeout=30).read()\n    assert hashlib.sha256(d).hexdigest() == want, \"sha256 mismatch\"\n    open(p + \".tmp\", \"wb\").write(d)\n    os.replace(p + \".tmp\", p)\n    print(\"fetched\", len(d))\nPY\npython /vol/codeunseen/guarded.py 1200 /vol/logs/leak_t_s2.log /vol/leak/final_fix_s2 -- python -u /vol/codepipe/leak_ttest.py --leak_dir /vol/leak/final_fix_s2\n"
+ }
+]
