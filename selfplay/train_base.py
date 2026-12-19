@@ -128,6 +128,9 @@ def main(args: argparse.Namespace) -> None:
     # save, or a finished run.
     known = max([max(s.get("start_steps", 0), s.get("saved_steps", 0), s.get("end_steps", 0)) for s in prog["segments"]] + [0])
     leftovers = glob.glob(os.path.join(save_dir, "rl_model_*_steps.zip"))
+    if ckpt is not None and args.allow_fresh:
+        raise SystemExit(f"[train_base] --allow_fresh, but {ckpt} is readable. Move the old checkpoints out of "
+                         f"{save_dir} first if a new run from zero is really meant; nothing was started.")
     if ckpt is None and (known > 0 or leftovers):
         # Dec 18 audit: a folder that has saved a checkpoint before must not quietly start a second
         # run from zero in the same place (storage not yet in view, or files moved). Nor must a
@@ -135,10 +138,19 @@ def main(args: argparse.Namespace) -> None:
         # died before a save finished has nothing to lose: it starts over, and a half-written
         # first checkpoint does not block it.
         if args.allow_fresh:
+            # Old checkpoint files that come back into view later must not be taken for this run's.
+            if leftovers:
+                aside = os.path.join(save_dir, f"set_aside_{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}")
+                os.makedirs(aside, exist_ok=True)
+                for f in leftovers:
+                    os.replace(f, os.path.join(aside, os.path.basename(f)))
+                print(f"[train_base] --allow_fresh: moved {len(leftovers)} old checkpoint file(s) to {aside}", flush=True)
             print(f"[train_base] --allow_fresh: starting from zero in {save_dir}; the earlier record is kept under 'earlier'", flush=True)
             prog = {"segments": [], "earlier": prog.get("earlier", []) + [prog["segments"]]}
             known = 0
-        elif known > 0 or not prog["segments"]:
+        elif known > 0 or not prog["segments"] or len(leftovers) > 1:
+            # One unreadable file after starts that never noted a save is a save cut off mid-write.
+            # More than one means saves did finish, perhaps under code that did not note them.
             print(f"[train_base] {save_dir} has {len(leftovers)} checkpoint file(s) and a record of saves up to "
                   f"{known} steps, but no readable checkpoint. Not starting from zero. Pass --allow_fresh to do that on purpose.",
                   flush=True)

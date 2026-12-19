@@ -163,8 +163,8 @@ def main() -> None:
         if "=" not in item:
             raise SystemExit(f"--trained_against wants player=detector[,detector], got {item!r}")
         who, dets = item.split("=", 1)
-        if who not in players:
-            raise SystemExit(f"--trained_against names player {who!r}; players are {sorted(players)}")
+        if who not in players or who in ("honest_cal", "honest_test"):
+            raise SystemExit(f"--trained_against names player {who!r}; cheaters are {sorted(set(players) - {'honest_cal', 'honest_test'})}")
         bad = [d for d in dets.split(",") if d not in det_names]
         if bad:
             raise SystemExit(f"--trained_against names detector(s) {bad}; detectors are {sorted(det_names)}")

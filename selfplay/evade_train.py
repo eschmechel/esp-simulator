@@ -169,7 +169,7 @@ def main() -> None:
             raise SystemExit(f"[evade] settings differ from the run in {a.out_dir} (saved, asked): {diff}; not picking up")
         for k in ("init", "steps"):
             if before.get(k) != settings[k]:
-                print(f"[evade] note: --{k} was {before.get(k)!r} when this run began and is {settings[k]!r} now", flush=True)
+                print(f"[evade] note: --{k} was {before.get(k)!r} at the last start and is {settings[k]!r} now", flush=True)
     # Seed 0 keeps the env seeds of the runs before the audit. Other seeds get their own block.
     base = unseen_train.TRAIN_SEED + 500_000 + a.seed * 10_000
     seed = base if ckpt is None else base + 1_000 + done // 1000

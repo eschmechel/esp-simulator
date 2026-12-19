@@ -157,7 +157,12 @@ Training side
 
 Checked again after the fixes: both numpy test files pass; the two run scripts pass an
 end-to-end trial on the reviewers' stand-in volume; `train_base.py` passes six start, kill,
-resume and refuse cases on a stand-in of SB3's loop.
+resume and refuse cases on a stand-in of SB3's loop. A third reviewer then read the fix commit
+and ran it on the stand-ins: five more small holes (an old-format folder with several broken
+checkpoints could start over, `--allow_fresh` left old checkpoints that a later start could
+resume, a catch cell with too few cheater games could be marked resolved, a hider name check
+that let `honest_test` through, two run records in one second sharing a file). All fixed in the
+next commit.
 
 If any of these files is used from loose copies on Modal again, `partb_stats.py` must be copied
 beside them: `leak_test`, `sweep_test`, `narrow_test` and the evade env workers import it.

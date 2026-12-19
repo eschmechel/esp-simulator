@@ -52,7 +52,7 @@ print(json.dumps(out)); assert not out["groups_drawn_with_repeats"] and out["cut
 d = tempfile.mkdtemp()
 p = S.write_run_config(d, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "partb_stats.py"), {"seed": 1}); S.write_run_config(d, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "partb_stats.py"), {"seed": 1})
 recs = [json.load(open(os.path.join(d, "run_config", f))) for f in sorted(os.listdir(os.path.join(d, "run_config")))]
-assert os.path.dirname(p) == os.path.join(d, "run_config") and len(recs) >= 1 and recs[0]["git_sha"] and recs[0]["versions"]["numpy"]
+assert os.path.dirname(p) == os.path.join(d, "run_config") and len(recs) == 2 and recs[0]["git_sha"] and recs[0]["versions"]["numpy"]
 print("run_config ok", recs[0]["git_sha"][:8], recs[0]["versions"])
 # groups drawn with repeats: never resolved, never an interval
 out = S.catch_at_fpr(rng.normal(0, 1, 1000), rng.normal(0, 1, 1000), rng.normal(0.5, 1, 2000), 400, 0.01, reps=20)

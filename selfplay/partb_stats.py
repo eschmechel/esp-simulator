@@ -150,8 +150,9 @@ def catch_at_fpr(
         "calibration_groups": int(gc.size),
         "test_groups": int(gt.size),
         "cheater_groups": int(gx.size),
-        # Resolved = the calibration groups are independent and at least 10 of them sit above the cutoff.
-        "cutoff_resolved": bool(not rep_c and fpr * (gc.size + 1) >= 10),
+        # Resolved = no set was drawn with repeats, and the cutoff's rank leaves about 10 calibration
+        # groups at or above it.
+        "cutoff_resolved": bool(not repeats and fpr * (gc.size + 1) >= 10),
         "groups_drawn_with_repeats": repeats,
     }
 
@@ -252,7 +253,8 @@ def write_run_config(out_dir: str, script: str, args: dict | None = None, extra:
         rec["extra"] = extra
     folder = os.path.join(out_dir, "run_config")
     os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}_{os.path.basename(script)[:-3]}_{os.getpid()}.json")
+    path = os.path.join(folder, f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}_{os.path.basename(script)[:-3]}_"
+                                f"{platform.node()}_{os.getpid()}_{os.urandom(3).hex()}.json")
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w") as f:
         json.dump(rec, f, indent=1)
