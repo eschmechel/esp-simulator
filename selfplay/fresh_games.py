@@ -65,6 +65,7 @@ def file_sha(path: str) -> str:
 
 
 STAT = ("z0", "z1", "z2", "num0", "num1", "num2")  # the hidden-information measures leak_test.play writes
+SIGHT_KEYS = ("z0", "z1", "z2", "num0", "num1", "num2")  # the same, per noisy_sight model, as sight_<model>_<key>
 
 
 def main() -> None:
@@ -84,7 +85,17 @@ def main() -> None:
                                                    "with /vol/ are read from here instead")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--cut", type=int, default=0, help="trial runs: at most this many games per player")
+    ap.add_argument("--sight", nargs="*", default=[], help="noisy_sight models: also score the hidden-information "
+                                                            "measure with the server's view under each (Dec 19)")
+    ap.add_argument("--check_steps", default="", help="a scores.npz from an earlier run on the same seeds: every "
+                                                       "player's game lengths must match it game for game")
     a = ap.parse_args()
+    if a.sight:
+        import noisy_sight
+
+        bad = [m for m in a.sight if m not in noisy_sight.MODELS]
+        if bad or len(set(a.sight)) != len(a.sight):
+            raise SystemExit(f"--sight takes distinct models from {noisy_sight.MODELS}, got {a.sight}")
     import partb_stats as PS
 
     PS.write_run_config(a.out_dir, __file__, vars(a))
@@ -111,6 +122,8 @@ def main() -> None:
         raise SystemExit("--honest_cal is larger than 10,000,000 games; the blocks would overlap")
 
     base = {"env": lg["env"], "radius": 2, "share": 0.25, "block": 10, "plain_kind": "cheater", "cheater": ""}
+    if a.sight:
+        base["sight"] = list(a.sight)
     j_hon = dict(base, kind="plain", plain_kind="honest", policy=hon["path"])
     players: dict[str, tuple[dict, int, int]] = {  # name -> (job, first seed, games)
         "honest_cal": (j_hon, cal_lo, a.honest_cal),
@@ -159,6 +172,7 @@ def main() -> None:
     if gone:
         raise SystemExit(f"detector files not found: {gone}")
     det_names = set(cnn) | {f"stat_{k}" for k in STAT} | {"perf_steps", "perf_reward"}
+    det_names |= {f"sight_{m}_{k}" for m in a.sight for k in SIGHT_KEYS}
     for item in a.trained_against:
         if "=" not in item:
             raise SystemExit(f"--trained_against wants player=detector[,detector], got {item!r}")
@@ -213,6 +227,31 @@ def main() -> None:
         out[f"reward|{name}"] = cat(name, "_total_rew.npy").astype(np.float32)
         for k in STAT:
             out[f"stat_{k}|{name}"] = feats[:, col[k]].astype(np.float32)
+        if a.sight:
+            sg = cat(name, "_sight.npy")  # games, models, (num0, var0, num1, var1, num2, var2)
+            for i, m in enumerate(a.sight):
+                for w in range(3):
+                    num, var = sg[:, i, 2 * w], sg[:, i, 2 * w + 1]
+                    out[f"sight_{m}_z{w}|{name}"] = np.where(var > 0, num / np.sqrt(np.maximum(var, 1e-12)), 0.0).astype(np.float32)
+                    out[f"sight_{m}_num{w}|{name}"] = num.astype(np.float32)
+            # with the exact model the measure must equal the one leak_test has always written
+            if "exact" in a.sight:
+                gap = float(np.abs(out[f"sight_exact_num1|{name}"] - out[f"stat_num1|{name}"]).max())
+                if gap > 1e-3:
+                    raise SystemExit(f"{name}: the exact sight model differs from the measure by {gap}")
+    if a.check_steps:
+        old = np.load(a.check_steps)
+        bad = []
+        for name in players:
+            key = f"steps|{name}"
+            if key in old.files:
+                k = min(len(old[key]), len(out[key]))
+                diff = int((np.asarray(old[key][:k]) != out[key][:k]).sum())
+                say(f"check_steps {name}: {k} games compared, {diff} differ")
+                if diff:
+                    bad.append(name)
+        if bad:
+            raise SystemExit(f"game lengths differ from {a.check_steps} for {bad}: the replays are not the same games")
     for k, path in cnn.items():
         for name in players:
             out[f"{k}|{name}"] = np.concatenate([fd.scores(path, p, grid) for p in chunks[name]]).astype(np.float32)

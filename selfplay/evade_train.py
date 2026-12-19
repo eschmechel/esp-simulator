@@ -56,10 +56,14 @@ class LeakPenalty(gym.Wrapper):
     true reward. The final info also gets `leak_sum`, the game's `num` at this weighting.
     """
 
-    def __init__(self, env, coef: float, power: int = 1):
+    def __init__(self, env, coef: float, power: int = 1, sight: str = "exact"):
         super().__init__(env)
         self.coef = float(coef)
         self.power = int(power)
+        # Dec 19: the charge can use the server's estimate of the view (noisy_sight.py) in place
+        # of the exact one. "exact" is the earlier behaviour, unchanged.
+        self.sight = sight
+        self._seed0, self._episode = None, 0
 
     def _state(self) -> int:
         u = self.env.unwrapped
@@ -79,7 +83,19 @@ class LeakPenalty(gym.Wrapper):
         self._ix = np.array([it[0] for it in self._items], dtype=int)
         self._iy = np.array([it[1] for it in self._items], dtype=int)
         self._left = np.ones(len(self._items), dtype=bool)
-        self._known = u.view_mask.copy()
+        if self.sight == "exact":
+            self._sv = None
+            self._known = u.view_mask.copy()
+        else:
+            import noisy_sight
+
+            # Its own generator, from the first seed this env was reset with and the episode
+            # count, so the game's random stream is never touched.
+            if self._seed0 is None:
+                self._seed0 = int(kwargs.get("seed") or 0)
+            self._episode += 1
+            self._sv = noisy_sight.ServerSight(self.sight, [self._seed0, self._episode])
+            self._known = self._sv.view(u)
         self._s = self._state()
         self.leak_sum = 0.0
         return obs, info
@@ -97,7 +113,7 @@ class LeakPenalty(gym.Wrapper):
             g0 = self._tab[:, s0]
             x = (g0 - self._tab[:, s1]) / (1.0 + g0) ** self.power
             d = float(x[self._rows[unk]].sum() - m * x[uns].mean())
-        self._known |= u.view_mask
+        self._known |= u.view_mask if self._sv is None else self._sv.view(u)
         px, py = int(u.agent_pos[0]), int(u.agent_pos[1])
         self._left &= ~((self._ix == px) & (self._iy == py))
         self._s = s1
@@ -108,10 +124,10 @@ class LeakPenalty(gym.Wrapper):
         return obs, float(reward) - self.coef * d, term, trunc, info
 
 
-def make_env(env_cfg: dict, coef: float, power: int = 1):
+def make_env(env_cfg: dict, coef: float, power: int = 1, sight: str = "exact"):
     import unseen_env
 
-    return LeakPenalty(unseen_env.make_plain(env_cfg, "cheater"), coef, power)
+    return LeakPenalty(unseen_env.make_plain(env_cfg, "cheater"), coef, power, sight)
 
 
 def main() -> None:
@@ -133,7 +149,13 @@ def main() -> None:
     ap.add_argument("--save_every", type=int, default=262_144, help="steps between checkpoints")
     ap.add_argument("--out_dir", required=True)
     ap.add_argument("--seed", type=int, default=0, help="training seed: environments, torch and numpy")
+    ap.add_argument("--sight", default="exact", help="the view the charge is computed from: a noisy_sight model "
+                                                     "(exact = the true view, as before Dec 19)")
     a = ap.parse_args()
+    import noisy_sight
+
+    if a.sight not in noisy_sight.MODELS:
+        raise SystemExit(f"--sight must be one of {noisy_sight.MODELS}")
     try:  # what ran, with which settings, on what (Dec 18 audit)
         if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
             sys.path.append(os.path.dirname(os.path.abspath(__file__)))
@@ -152,7 +174,8 @@ def main() -> None:
     ckpt, done = unseen_train.latest_checkpoint(a.out_dir)
 
     coef, power = a.coef, a.power
-    settings = {"init": a.init, "coef": coef, "power": power, "steps": a.steps, "num_envs": a.num_envs, "seed": a.seed}
+    settings = {"init": a.init, "coef": coef, "power": power, "steps": a.steps, "num_envs": a.num_envs, "seed": a.seed,
+                "sight": a.sight}
     train_json = os.path.join(a.out_dir, "train.json")
     if ckpt is not None:
         # Dec 18 audit: picking a run up with other settings would quietly mix two experiments.
@@ -163,8 +186,9 @@ def main() -> None:
             raise SystemExit(f"[evade] {a.out_dir} has checkpoints but no readable train.json; not picking up")
         # Only what defines the experiment is compared. --steps may be raised to train longer, and
         # --init is a path, which is spelled differently on Modal (/vol/...) and on the homelab.
-        diff = {k: (before.get(k, 0 if k == "seed" else None), settings[k]) for k in ("coef", "power", "num_envs", "seed")
-                if before.get(k, 0 if k == "seed" else None) != settings[k]}
+        old = {"seed": 0, "sight": "exact"}  # what a train.json from before these options meant
+        diff = {k: (before.get(k, old.get(k)), settings[k]) for k in ("coef", "power", "num_envs", "seed", "sight")
+                if before.get(k, old.get(k)) != settings[k]}
         if diff:
             raise SystemExit(f"[evade] settings differ from the run in {a.out_dir} (saved, asked): {diff}; not picking up")
         for k in ("init", "steps"):
@@ -177,7 +201,7 @@ def main() -> None:
 
     torch.manual_seed(a.seed * 1_000_003 + done)
     np.random.seed((a.seed * 1_000_003 + done) % (2**32))
-    vec_env = make_vec_env(lambda: make_env(env_cfg, coef, power), n_envs=a.num_envs, seed=seed,
+    vec_env = make_vec_env(lambda: make_env(env_cfg, coef, power, a.sight), n_envs=a.num_envs, seed=seed,
                            vec_env_cls=SubprocVecEnv)
     if ckpt is None:
         print(f"[evade] starting from {a.init}, coef {coef}, power {power}, {a.steps} steps, env seed {seed}", flush=True)

@@ -144,6 +144,25 @@ def leak_stat(tr: dict, unk: np.ndarray) -> list[float]:
     return out
 
 
+def leak_raw(tr: dict, seen, kn) -> list[float]:
+    """leak_stat with another record of what the player had seen (noisy_sight.py, Dec 19).
+
+    `seen` (T+1, x, y) is the running union of the server's view, `kn` (T+1, items) whether
+    each item's cell is in it. With the trace's own seen and kn this equals the RAW part of
+    features(tr): the same items still on the board, the same steps."""
+    items = [(int(x), int(y)) for x, y in tr["items"]]
+    pos = np.asarray(tr["pos"], dtype=int)
+    T = len(tr["acts"])
+    pick = np.full(len(items), T + 1)
+    for i, (x, y) in enumerate(items):
+        hit = np.flatnonzero((pos[1:, 0] == x) & (pos[1:, 1] == y))
+        if len(hit):
+            pick[i] = hit[0] + 1
+    rem = pick[None, :] > np.arange(T)[:, None]
+    unk = rem & ~np.asarray(kn, dtype=bool)[:T]
+    return leak_stat(dict(tr, seen=seen), unk)
+
+
 def _mean(x) -> float:
     x = np.asarray(x, dtype=float)
     x = x[~np.isnan(x)]
@@ -270,13 +289,24 @@ def features(tr: dict) -> np.ndarray:
 
 
 class Trace:
-    """Follows one game from the outside: the honest view at each step, and the player's facing."""
+    """Follows one game from the outside: the honest view at each step, and the player's facing.
 
-    def __init__(self, env):
+    With `sight` (a list of noisy_sight models) it also keeps the server's view under each
+    model, from its own generator seeded by `seed`; the game itself is not touched."""
+
+    def __init__(self, env, sight=(), seed=0):
         self.u = env.unwrapped
         self.items = [(int(x), int(y)) for x, y in self.u.items]
         self.known = self.u.view_mask.copy()
         self.kn, self.kcount, self.dirs, self.seen = [], [], [], []
+        self.servers = {}
+        if sight:
+            import noisy_sight
+
+            for m in sight:
+                sv = noisy_sight.ServerSight(m, seed)
+                k = sv.view(self.u)
+                self.servers[m] = {"sv": sv, "known": k, "seen": [], "kn": []}
         self._note()
 
     def _note(self) -> None:
@@ -284,10 +314,19 @@ class Trace:
         self.kn.append([bool(self.known[x, y]) for x, y in self.items])
         self.kcount.append(int(self.known.sum()))
         self.dirs.append(int(self.u.agent_dir))
+        for s in self.servers.values():
+            s["seen"].append(s["known"].copy())
+            s["kn"].append([bool(s["known"][x, y]) for x, y in self.items])
 
     def step(self) -> None:
         self.known |= self.u.view_mask
+        for s in self.servers.values():
+            s["known"] |= s["sv"].view(self.u)
         self._note()
+
+    def sight_raw(self, tr: dict) -> np.ndarray:
+        """(models, 6): num and var at the three weightings, per sight model, in RAW's order."""
+        return np.array([leak_raw(tr, s["seen"], s["kn"]) for s in self.servers.values()], dtype=np.float64)
 
     def done(self, reward: float) -> dict:
         u = self.u
@@ -318,7 +357,8 @@ def _worker(job: dict) -> dict:
     # A self-play cheater blends an honest and a full-sight policy, so it reads both pictures.
     keys = unseen_env.KEYS + (["image_cheater"] if kind == "plain" and job["plain_kind"] == "mixed" else [])
 
-    maps, lens, rews, feats = [], [], [], []
+    maps, lens, rews, feats, sights = [], [], [], [], []
+    sight = list(job.get("sight") or [])
     for seed in job["seeds"]:
         main.set_random_seed(0)
         if cheat is not None:
@@ -326,7 +366,7 @@ def _worker(job: dict) -> dict:
             sched = np.random.default_rng([int(seed), 7]).random(512) < job["share"]
         noise = np.random.default_rng([int(seed), 11]) if job.get("eps", 0) > 0 else None
         obs, _ = env.reset(seed=int(seed))
-        tr = Trace(env)
+        tr = Trace(env, sight, [int(seed)])
         step = 0
         while True:
             if cheat is not None and sched[(step // job["block"]) % len(sched)]:
@@ -344,9 +384,15 @@ def _worker(job: dict) -> dict:
                 maps.append(info["visual_status"])
                 lens.append(info["total_step"])
                 rews.append(info["total_reward"])
-                feats.append(features(tr.done(info["total_reward"])))
+                rec = tr.done(info["total_reward"])
+                feats.append(features(rec))
+                if sight:
+                    sights.append(tr.sight_raw(rec))
                 break
-    return {"maps": np.stack(maps), "lens": np.array(lens), "rews": np.array(rews), "feats": np.stack(feats)}
+    out = {"maps": np.stack(maps), "lens": np.array(lens), "rews": np.array(rews), "feats": np.stack(feats)}
+    if sight:
+        out["sight"] = np.stack(sights).astype(np.float32)  # games, models, 6
+    return out
 
 
 def play(job: dict, seeds: list[int], out: str, workers: int) -> dict:
@@ -357,11 +403,14 @@ def play(job: dict, seeds: list[int], out: str, workers: int) -> dict:
     with mp.get_context("spawn").Pool(len(jobs)) as pool:
         res = pool.map(_worker, jobs)
     order = np.argsort(np.concatenate([np.array(j["seeds"]) for j in jobs]), kind="stable")
-    cat = {k: np.concatenate([r[k] for r in res])[order] for k in ("maps", "lens", "rews", "feats")}
+    keys = ("maps", "lens", "rews", "feats") + (("sight",) if job.get("sight") else ())
+    cat = {k: np.concatenate([r[k] for r in res])[order] for k in keys}
     os.makedirs(os.path.dirname(out), exist_ok=True)
     np.save(out.replace(".npy", "_traj_len.npy"), cat["lens"])
     np.save(out.replace(".npy", "_total_rew.npy"), cat["rews"])
     np.save(out.replace(".npy", "_feat.npy"), cat["feats"])
+    if "sight" in cat:  # noisy_sight models, in the order of job["sight"]
+        np.save(out.replace(".npy", "_sight.npy"), cat["sight"])
     meta = {"player": {k: v for k, v in job.items() if k != "env"}, "seeds": [seeds[0], seeds[-1]],
             "games": len(seeds), "mean_reward": round(float(cat["rews"].mean()), 4),
             "mean_steps": round(float(cat["lens"].mean()), 2), "seconds": round(time.time() - t0, 1)}
