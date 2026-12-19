@@ -90,11 +90,15 @@ def main(args: argparse.Namespace) -> None:
     ckpt, done = latest_checkpoint(save_dir)
     prog = read_progress(save_dir)
     known = max([s.get("start_steps", 0) for s in prog["segments"]] + [0])
-    if ckpt is None and prog["segments"] and not args.allow_fresh:
-        # Dec 18 audit: a folder that has trained before but shows no checkpoint (storage not yet
-        # in view, or files moved) must not quietly start a second run from zero in the same place.
-        print(f"[train_base] {save_dir} has a record of {len(prog['segments'])} earlier start(s) but no readable "
-              "checkpoint. Not starting from zero. Pass --allow_fresh to do that on purpose.", flush=True)
+    leftovers = glob.glob(os.path.join(save_dir, "rl_model_*_steps.zip"))
+    if ckpt is None and not args.allow_fresh and (known > 0 or leftovers):
+        # Dec 18 audit: a folder that has trained past a checkpoint before, or that holds checkpoint
+        # files this machine cannot read, must not quietly start a second run from zero in the same
+        # place (storage not yet in view, or files moved). A folder whose earlier starts all died
+        # before their first checkpoint has nothing to lose and starts over.
+        print(f"[train_base] {save_dir} has {len(leftovers)} checkpoint file(s) and a record of training up to "
+              f"{known} steps, but no readable checkpoint. Not starting from zero. Pass --allow_fresh to do that on purpose.",
+              flush=True)
         sys.exit(75)
     if ckpt is not None and done < known:
         print(f"[train_base] newest readable checkpoint is at {done} steps but an earlier start began at {known}. "
@@ -143,12 +147,13 @@ def main(args: argparse.Namespace) -> None:
 
     # A save in the middle of a rollout loses that rollout's steps on resume (the buffer is not
     # saved), and a save on the last step of a rollout loses the whole rollout, because the save
-    # happens before the update. One step into the next rollout loses n_envs steps only.
+    # happens before the update. A save just past a rollout's end loses only the few steps since
+    # (the save point drifts one step further into the rollout with every save).
     save_freq = args.checkpoint_freq
     if save_freq > args.n_steps and save_freq % args.n_steps != 1:
         save_freq = (save_freq // args.n_steps) * args.n_steps + 1
         print(f"[train_base] checkpoint every {save_freq} steps per env (asked {args.checkpoint_freq}), "
-              "so a resume loses at most one step per env")
+              "so a resume loses a few steps per env, not a rollout")
 
     prog["segments"].append({
         "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "start_steps": int(done),

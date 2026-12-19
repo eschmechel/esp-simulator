@@ -129,6 +129,11 @@ def main() -> None:
 
     honest_names = {a.honest_cal, a.honest_test, "honest"}
     players = sorted(p for p in steps if p not in honest_names)
+    scored = set().union(*[set(rows) for rows in sc.values()]) - honest_names
+    for p in sorted(scored - set(players)):
+        notes.append(f"{p} has scores but no step counts, so it is left out of the tables.")
+    for p in sorted(set(players) - scored):
+        notes.append(f"{p} has step counts but no detector scored it.")
     trained = {k: v.split(",") for k, v in (item.split("=", 1) for item in a.trained_against)}
 
     out = {

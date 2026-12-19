@@ -228,7 +228,7 @@ def main() -> None:
     if remaining > 0:
         model.learn(
             total_timesteps=remaining,
-            # one step past a rollout's end, so a pick-up loses one step per env and not a whole rollout
+            # just past a rollout's end, so a pick-up loses a few steps per env and not a whole rollout
             callback=CallbackList([CheckpointCallback(
                 save_freq=max(1, (a.save_every // a.num_envs // model.n_steps) * model.n_steps + 1), save_path=a.out_dir), Watch()]),
             reset_num_timesteps=ckpt is None,
