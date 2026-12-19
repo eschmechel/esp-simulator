@@ -189,6 +189,21 @@ def main() -> None:
             shas[path] = file_sha(path)
         return shas[path]
 
+    old_steps = np.load(a.check_steps) if a.check_steps else None
+
+    def check_one(name: str) -> None:
+        """Same seeds as the earlier run must give the same games: compare every game's length."""
+        key = f"steps|{name}"
+        if key not in old_steps.files:
+            say(f"check_steps {name}: not in {a.check_steps}, nothing to compare")
+            return
+        mine = np.concatenate([np.load(p.replace(".npy", "_traj_len.npy")) for p in chunks[name]])
+        k = min(len(old_steps[key]), len(mine))
+        diff = int((np.asarray(old_steps[key][:k]) != mine[:k]).sum())
+        say(f"check_steps {name}: {k} games compared, {diff} differ")
+        if diff:
+            raise SystemExit(f"{name}: game lengths differ from {a.check_steps}: the replays are not the same games")
+
     data = os.path.join(a.out_dir, "data")
     os.makedirs(data, exist_ok=True)
     chunks: dict[str, list[str]] = {}
@@ -215,6 +230,8 @@ def main() -> None:
                 os.replace(ip + ".tmp", ip)
             chunks[name].append(path)
         say(f"{name}: {n} games ready ({time.time() - t0:.0f}s)")
+        if a.check_steps:  # as soon as a player is played, not hours later
+            check_one(name)
 
     def cat(name: str, suffix: str) -> np.ndarray:
         return np.concatenate([np.load(p.replace(".npy", suffix)) for p in chunks[name]])
@@ -239,19 +256,7 @@ def main() -> None:
                 gap = float(np.abs(out[f"sight_exact_num1|{name}"] - out[f"stat_num1|{name}"]).max())
                 if gap > 1e-3:
                     raise SystemExit(f"{name}: the exact sight model differs from the measure by {gap}")
-    if a.check_steps:
-        old = np.load(a.check_steps)
-        bad = []
-        for name in players:
-            key = f"steps|{name}"
-            if key in old.files:
-                k = min(len(old[key]), len(out[key]))
-                diff = int((np.asarray(old[key][:k]) != out[key][:k]).sum())
-                say(f"check_steps {name}: {k} games compared, {diff} differ")
-                if diff:
-                    bad.append(name)
-        if bad:
-            raise SystemExit(f"game lengths differ from {a.check_steps} for {bad}: the replays are not the same games")
+
     for k, path in cnn.items():
         for name in players:
             out[f"{k}|{name}"] = np.concatenate([fd.scores(path, p, grid) for p in chunks[name]]).astype(np.float32)

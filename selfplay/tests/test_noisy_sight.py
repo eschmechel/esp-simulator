@@ -101,6 +101,17 @@ lag = NS.ServerSight("lag3", [1])
 assert not any(lag.view(u).any() for _ in range(3)) and lag.view(u).any() == u.view_mask.any()
 print("noise repeatable per game, lag ok")
 
+# 3b. the flip models' running union is off by about p of the cells, not more
+for m, pz in (("flip10", 0.1), ("flip30", 0.3)):
+    wrong, area = 0, 0
+    for seed in range(40):
+        tr, rec, _, _ = game(seed, [m], greedy=False)
+        server, true = tr.servers[m]["known"], tr.known
+        wrong += int((server != true).sum())
+        area += int((server | true).sum())
+    print(f"{m}: cells judged wrong in the end {wrong / area:.3f} of the cells either one saw")
+    assert wrong / area < pz + 0.05, (m, wrong / area)
+
 # 4. separation: the crude cheater scores above honest-like random play under each model
 zs = {m: [[], []] for m in models}
 for seed in range(200, 320):
