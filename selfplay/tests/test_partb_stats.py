@@ -51,5 +51,21 @@ out = S.catch_at_fpr(rng.normal(0, 1, 40000), rng.normal(0, 1, 40000), rng.norma
 print(json.dumps(out)); assert not out["groups_drawn_with_repeats"] and out["cutoff_resolved"]
 d = tempfile.mkdtemp()
 p = S.write_run_config(d, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "partb_stats.py"), {"seed": 1}); S.write_run_config(d, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "partb_stats.py"), {"seed": 1})
-rec = json.load(open(p)); assert len(rec) == 2 and rec[0]["git_sha"] and rec[0]["versions"]["numpy"]; print("run_config ok", rec[0]["git_sha"][:8], rec[0]["versions"])
+recs = [json.load(open(os.path.join(d, "run_config", f))) for f in sorted(os.listdir(os.path.join(d, "run_config")))]
+assert os.path.dirname(p) == os.path.join(d, "run_config") and len(recs) >= 1 and recs[0]["git_sha"] and recs[0]["versions"]["numpy"]
+print("run_config ok", recs[0]["git_sha"][:8], recs[0]["versions"])
+# groups drawn with repeats: never resolved, never an interval
+out = S.catch_at_fpr(rng.normal(0, 1, 1000), rng.normal(0, 1, 1000), rng.normal(0.5, 1, 2000), 400, 0.01, reps=20)
+assert out["groups_drawn_with_repeats"] and not out["cutoff_resolved"] and out["caught_interval"] is None
+# the calibration grouping is one fixed grouping per (games, n, seed), and uses every game
+x = rng.normal(0, 1, 200000)
+g1, r1 = S.calibration_groups(x, 5, 0); g2, _ = S.calibration_groups(x, 5, 0)
+assert not r1 and g1.size == 40000 and np.array_equal(g1, g2)
+out = S.catch_at_fpr(x, rng.normal(0, 1, 100000), rng.normal(0.5, 1, 20000), 20, 0.001, reps=20)
+assert out["cutoff_resolved"] and out["calibration_groups"] == 10000, out
+out = S.catch_at_fpr(x, rng.normal(0, 1, 100000), rng.normal(0.5, 1, 20000), 50, 0.001, reps=20)
+assert not out["cutoff_resolved"] and not out["groups_drawn_with_repeats"], out
+out = S.catch_at_fpr(x, rng.normal(0, 1, 100000), rng.normal(0.5, 1, 20000), 400, 0.01, reps=20)
+assert not out["cutoff_resolved"] and out["cheater_groups"] == 50 and out["caught_interval"] is not None, out
+print("resolution rules ok")
 print("all ok", round(time.time() - t, 1), "s")

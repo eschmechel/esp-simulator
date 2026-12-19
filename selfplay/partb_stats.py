@@ -12,8 +12,8 @@ Added after the Dec 18 audit. Three things live here so every script does them t
    Groups of n games are formed without repeats whenever there are enough games, and the result
    carries an interval from resampling games.
 
-3. write_run_config: a small json beside every output saying what code, settings, seeds and
-   library versions produced it.
+3. write_run_config: a small json in <output folder>/run_config/ for every start, saying what
+   code, settings, seeds and library versions produced the output.
 """
 
 from __future__ import annotations
@@ -65,19 +65,29 @@ def auroc(pos: np.ndarray, neg: np.ndarray) -> float:
 # ---------------------------------------------------------------------------------------------
 # groups of n games and catch rate at a fixed false-flag rate
 # ---------------------------------------------------------------------------------------------
-def group_means(x: np.ndarray, n: int, rng: np.random.Generator, max_groups: int = 20000) -> tuple[np.ndarray, bool]:
+def group_means(x: np.ndarray, n: int, rng: np.random.Generator, min_groups: int = 200,
+                max_groups: int | None = 20000) -> tuple[np.ndarray, bool]:
     """Mean score over groups of n games ("one player's n games").
 
-    Without repeats when the games allow at least 200 groups: shuffle, cut into len(x)//n groups.
-    Otherwise falls back to drawing with repeats and says so in the second return value.
+    Without repeats when the games allow at least `min_groups` groups: shuffle, cut into
+    len(x)//n groups. Otherwise falls back to 4,000 groups drawn with repeats and says so in the
+    second return value. Groups drawn with repeats overlap, so nothing estimated from them is
+    independent: callers must not report intervals or "resolved" cutoffs from them.
     """
     x = np.asarray(x, dtype=np.float64).ravel()
     k = x.size // n
-    if k >= 200:
-        k = min(k, max_groups)
+    if k >= min_groups:
+        if max_groups is not None:
+            k = min(k, max_groups)
         idx = rng.permutation(x.size)[: k * n].reshape(k, n)
         return x[idx].mean(1), False
-    return x[rng.integers(0, x.size, (min(max_groups, 4000), n))].mean(1), True
+    return x[rng.integers(0, x.size, (4000, n))].mean(1), True
+
+
+def calibration_groups(honest_cal: np.ndarray, n: int, seed: int = 0) -> tuple[np.ndarray, bool]:
+    """The calibration groups for n games per player. One fixed grouping per (games, n, seed), so
+    every table that quotes a cutoff for this n uses the same cutoff. All games are used."""
+    return group_means(honest_cal, n, np.random.default_rng([seed, n, 1]), min_groups=200, max_groups=None)
 
 
 def cutoff_at(h_groups: np.ndarray, fpr: float) -> float:
@@ -102,38 +112,47 @@ def catch_at_fpr(
 
     honest_cal sets the cutoff, honest_test measures the false-flag rate actually obtained, cheat
     gives the catch rate. The three arrays must come from different games. Each set is cut into
-    groups of n once; the interval is the 2.5 to 97.5 percentile over `reps` resamples of those
-    groups (all three sets, cutoff refit each time). Where a set was too small for groups without
-    repeats, the groups overlap and the interval is too narrow: `groups_drawn_with_repeats` says so.
+    groups of n once (calibration: at least 200 groups, all games used; test and cheater: at least
+    30). The interval is the 2.5 to 97.5 percentile over `reps` resamples of those groups, cutoff
+    refit each time.
+
+    Where a set is too small for groups without repeats, groups are drawn with repeats, and then:
+    the cutoff is never marked resolved, and no interval is given, because overlapping groups
+    make both look far more certain than they are (checked on simulated scores: such an interval
+    covered the truth 41% of the time). Treat those cells as rough.
     """
-    rng = np.random.default_rng(seed)
-    gc, rep_c = group_means(np.asarray(honest_cal, dtype=np.float64), n, rng)
-    gt, rep_t = group_means(np.asarray(honest_test, dtype=np.float64), n, rng)
-    gx, rep_x = group_means(np.asarray(cheat, dtype=np.float64), n, rng)
+    rng = np.random.default_rng([seed, n, 2])
+    gc, rep_c = calibration_groups(np.asarray(honest_cal, dtype=np.float64), n, seed)
+    gt, rep_t = group_means(np.asarray(honest_test, dtype=np.float64), n, rng, min_groups=30)
+    gx, rep_x = group_means(np.asarray(cheat, dtype=np.float64), n, rng, min_groups=30)
     cut = cutoff_at(gc, fpr)
     fp, tp = float((gt > cut).mean()), float((gx > cut).mean())
-    rank = min(int(np.ceil((1.0 - fpr) * (gc.size + 1))), gc.size) - 1
-    boots = np.empty((reps, 2))
-    for i in range(reps):
-        c = np.partition(gc[rng.integers(0, gc.size, gc.size)], rank)[rank]
-        boots[i, 0] = (gt[rng.integers(0, gt.size, gt.size)] > c).mean()
-        boots[i, 1] = (gx[rng.integers(0, gx.size, gx.size)] > c).mean()
-    lo, hi = np.percentile(boots[:, 1], [2.5, 97.5])
-    flo, fhi = np.percentile(boots[:, 0], [2.5, 97.5])
+    repeats = bool(rep_c or rep_t or rep_x)
+    ci = fci = None
+    if not repeats:
+        rank = min(int(np.ceil((1.0 - fpr) * (gc.size + 1))), gc.size) - 1
+        boots = np.empty((reps, 2))
+        for i in range(reps):
+            c = np.partition(gc[rng.integers(0, gc.size, gc.size)], rank)[rank]
+            boots[i, 0] = (gt[rng.integers(0, gt.size, gt.size)] > c).mean()
+            boots[i, 1] = (gx[rng.integers(0, gx.size, gx.size)] > c).mean()
+        lo, hi = np.percentile(boots[:, 1], [2.5, 97.5])
+        flo, fhi = np.percentile(boots[:, 0], [2.5, 97.5])
+        ci, fci = [round(float(lo), 4), round(float(hi), 4)], [round(float(flo), 5), round(float(fhi), 5)]
     return {
         "n_games": n,
         "target_fpr": fpr,
         "cutoff": cut,
         "false_flags_on_test": round(fp, 5),
-        "false_flags_interval": [round(float(flo), 5), round(float(fhi), 5)],
+        "false_flags_interval": fci,
         "caught": round(tp, 4),
-        "caught_interval": [round(float(lo), 4), round(float(hi), 4)],
+        "caught_interval": ci,
         "calibration_groups": int(gc.size),
         "test_groups": int(gt.size),
         "cheater_groups": int(gx.size),
-        # fewer than 10 calibration groups above the cutoff means the cutoff itself is a guess
-        "cutoff_resolved": bool(fpr * (gc.size + 1) >= 10),
-        "groups_drawn_with_repeats": bool(rep_c or rep_t or rep_x),
+        # Resolved = the calibration groups are independent and at least 10 of them sit above the cutoff.
+        "cutoff_resolved": bool(not rep_c and fpr * (gc.size + 1) >= 10),
+        "groups_drawn_with_repeats": repeats,
     }
 
 
@@ -202,21 +221,17 @@ def _cpu() -> str | None:
 
 
 def write_run_config(out_dir: str, script: str, args: dict | None = None, extra: dict | None = None) -> str:
-    """Append one record to out_dir/run_config.json: what ran, with which settings, on what.
+    """Write one record of this start into out_dir/run_config/: what ran, with which settings, on what.
 
-    One record per start, so a run that was stopped and picked up again shows every segment.
-    `script` is the path of the calling file (pass __file__); its hash and the hashes of the other
-    Part B files beside it are stored, because on Modal the code runs from loose copies, not a clone.
+    One file per start (UTC time and process id in the name), so a run that was stopped and picked
+    up again shows every segment, parts that share a folder cannot overwrite each other, and a
+    machine with an out-of-date view of shared storage cannot drop earlier records. `script` is
+    the path of the calling file (pass __file__); its hash and the hashes of the other Part B
+    files beside it are stored, because on Modal the code runs from loose copies, not a clone.
     """
     here = os.path.dirname(os.path.abspath(script))
     repo = os.environ.get("SELFPLAY_REPO", os.path.dirname(here))
-    gpu = None
     torch = sys.modules.get("torch")
-    if torch is not None:
-        try:
-            gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none"
-        except Exception:  # noqa: BLE001
-            gpu = "unknown"
     rec = {
         "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "script": os.path.abspath(script),
@@ -228,24 +243,18 @@ def write_run_config(out_dir: str, script: str, args: dict | None = None, extra:
         "versions": _versions(),
         "cpu": _cpu(),
         "cpu_count": os.cpu_count(),
-        "gpu": gpu,
+        # which torch build, without touching the GPU (the trainers log the device they use)
+        "torch_build": {"cuda": getattr(torch.version, "cuda", None), "hip": getattr(torch.version, "hip", None)} if torch is not None else None,
         "host": platform.node(),
-        "env": {k: os.environ[k] for k in sorted(os.environ) if k.endswith("_LIB") or k in ("SELFPLAY_REPO", "FIX_DET_THREADS", "OMP_NUM_THREADS")},
+        "env": {k: os.environ[k] for k in sorted(os.environ) if k.endswith("_LIB") or k in ("SELFPLAY_REPO", "FIX_DET_THREADS", "FIX_VAL_SELECT", "OMP_NUM_THREADS")},
     }
     if extra:
         rec["extra"] = extra
-    os.makedirs(out_dir, exist_ok=True)
-    path = os.path.join(out_dir, "run_config.json")
-    try:
-        with open(path) as f:
-            recs = json.load(f)
-        if not isinstance(recs, list):
-            recs = [recs]
-    except (OSError, ValueError):
-        recs = []
-    recs.append(rec)
-    tmp = path + ".tmp"
+    folder = os.path.join(out_dir, "run_config")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}_{os.path.basename(script)[:-3]}_{os.getpid()}.json")
+    tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w") as f:
-        json.dump(recs, f, indent=1)
+        json.dump(rec, f, indent=1)
     os.replace(tmp, path)
     return path

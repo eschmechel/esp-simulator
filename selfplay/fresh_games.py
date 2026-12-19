@@ -64,6 +64,9 @@ def file_sha(path: str) -> str:
     return h.hexdigest()
 
 
+STAT = ("z0", "z1", "z2", "num0", "num1", "num2")  # the hidden-information measures leak_test.play writes
+
+
 def main() -> None:
     ap = argparse.ArgumentParser("Fresh games on unused seeds, scored by every detector")
     ap.add_argument("--run_dir", required=True, help="self-play run: league.json with the agents and detectors")
@@ -142,6 +145,29 @@ def main() -> None:
     missing += [(n, j["cheater"]) for n, (j, _, _) in players.items() if j.get("cheater") and not os.path.exists(j["cheater"])]
     if missing:
         raise SystemExit(f"policy files not found: {missing}")  # never drop a player quietly
+
+    # Everything that can be wrong with the scoring side is checked here, before hours of games.
+    cnn = {f"cnn_{d['name']}": d["path"] for d in lg["detectors"]}
+    for item in a.cnn:
+        if "=" not in item:
+            raise SystemExit(f"--cnn wants name=detector.ckpt, got {item!r}")
+        name, path = item.split("=", 1)
+        if f"cnn_{name}" in cnn:
+            raise SystemExit(f"--cnn name {name!r} is already one of the run's detectors; pick another name")
+        cnn[f"cnn_{name}"] = path
+    gone = [p for p in cnn.values() if not os.path.exists(p)]
+    if gone:
+        raise SystemExit(f"detector files not found: {gone}")
+    det_names = set(cnn) | {f"stat_{k}" for k in STAT} | {"perf_steps", "perf_reward"}
+    for item in a.trained_against:
+        if "=" not in item:
+            raise SystemExit(f"--trained_against wants player=detector[,detector], got {item!r}")
+        who, dets = item.split("=", 1)
+        if who not in players:
+            raise SystemExit(f"--trained_against names player {who!r}; players are {sorted(players)}")
+        bad = [d for d in dets.split(",") if d not in det_names]
+        if bad:
+            raise SystemExit(f"--trained_against names detector(s) {bad}; detectors are {sorted(det_names)}")
     shas = {}
 
     def sha_of(path: str) -> str:
@@ -152,8 +178,9 @@ def main() -> None:
     data = os.path.join(a.out_dir, "data")
     os.makedirs(data, exist_ok=True)
     chunks: dict[str, list[str]] = {}
+    if a.cut:
+        players = {name: (job, lo, min(n, a.cut)) for name, (job, lo, n) in players.items()}
     for name, (job, lo, n) in players.items():
-        n = min(n, a.cut) if a.cut else n
         ident = {"player": {k: v for k, v in job.items() if k != "env"}, "policy_sha256": sha_of(job["policy"]),
                  "cheater_sha256": sha_of(job["cheater"]) if job.get("cheater") else None, "env": lg["env"]}
         chunks[name] = []
@@ -184,15 +211,8 @@ def main() -> None:
         feats = cat(name, "_feat.npy")
         out[f"steps|{name}"] = cat(name, "_traj_len.npy").astype(np.float32)
         out[f"reward|{name}"] = cat(name, "_total_rew.npy").astype(np.float32)
-        for k in ("z0", "z1", "z2", "num0", "num1", "num2"):
+        for k in STAT:
             out[f"stat_{k}|{name}"] = feats[:, col[k]].astype(np.float32)
-    cnn = {f"cnn_{d['name']}": d["path"] for d in lg["detectors"]}
-    for item in a.cnn:
-        name, path = item.split("=", 1)
-        cnn[f"cnn_{name}"] = path
-    gone = [p for p in cnn.values() if not os.path.exists(p)]
-    if gone:
-        raise SystemExit(f"detector files not found: {gone}")
     for k, path in cnn.items():
         for name in players:
             out[f"{k}|{name}"] = np.concatenate([fd.scores(path, p, grid) for p in chunks[name]]).astype(np.float32)
@@ -200,11 +220,13 @@ def main() -> None:
     sp = os.path.join(a.out_dir, "scores.npz")
     np.savez_compressed(sp + ".tmp.npz", **out)
     os.replace(sp + ".tmp.npz", sp)
-    with open(os.path.join(a.out_dir, "players.json"), "w") as f:
+    pj = os.path.join(a.out_dir, "players.json")
+    with open(pj + ".tmp", "w") as f:
         json.dump({"players": {n: {"job": {k: v for k, v in j.items() if k != "env"}, "first_seed": lo, "games": g,
                                     "policy_sha256": sha_of(j["policy"])} for n, (j, lo, g) in players.items()},
                    "honest_like": honest_like, "detectors": {k: {"path": p, "sha256": file_sha(p)} for k, p in cnn.items()},
-                   "seed_blocks": {"calibration": mine[0], "test": mine[1]}}, f, indent=1)
+                   "seed_blocks": {"calibration": mine[0], "test": mine[1]}, "trial_cut": a.cut}, f, indent=1)
+    os.replace(pj + ".tmp", pj)
     say(f"scores saved: {sp}")
 
     cmd = [sys.executable, os.path.join(HERE, "evasion_report.py"), "--scores", sp, "--out", os.path.join(a.out_dir, "evasion.json")]

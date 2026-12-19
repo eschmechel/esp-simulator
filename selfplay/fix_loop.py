@@ -123,12 +123,16 @@ def main() -> None:
     p.add_argument("--det_max_epochs", type=int, default=40)
     p.add_argument("--parallel", type=int, default=8)
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--val_select", choices=["mix", "own"], default="mix",
-                   help="cheater side of a round detector's validation games: the training mix (default), "
-                        "or only that round's own cheater as in the runs before Dec 18")
+    p.add_argument("--val_select", choices=["mix", "own"], default=None,
+                   help="cheater side of a round detector's validation games: the training mix, or only that "
+                        "round's own cheater as in the runs before Dec 18. Default: $FIX_VAL_SELECT, else mix")
     a = p.parse_args()
+    a.val_select = a.val_select or os.environ.get("FIX_VAL_SELECT") or "mix"
+    if a.val_select not in ("mix", "own"):
+        raise SystemExit(f"FIX_VAL_SELECT must be mix or own, not {a.val_select!r}")
     try:  # what ran, with which settings, on what (Dec 18 audit)
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+            sys.path.append(os.path.dirname(os.path.abspath(__file__)))
         import partb_stats as _PS
         _PS.write_run_config(a.run_dir, __file__, vars(a))
     except Exception as _e:  # noqa: BLE001 - the run goes on, but say so loudly
@@ -178,6 +182,13 @@ def main() -> None:
         nxt = os.path.join(run, f"round_{done + 1}")
         if not os.path.exists(os.path.join(nxt, "progress.json")):
             aside(nxt)
+        # One rule per run: a run whose earlier rounds picked their best pass one way must not go on
+        # the other way without anyone noticing. Records from before Dec 18 carry no field: they are "own".
+        had = sorted({str(d.get("train", {}).get("val_select_asked", d.get("train", {}).get("val_select", "own")))
+                      for d in load(lp)["detectors"] if d.get("round", 0) >= 1})
+        if had and had != [a.val_select]:
+            raise SystemExit(f"[chain] this run's finished rounds used --val_select {'/'.join(had)}, and this start says "
+                             f"{a.val_select}. Pass --val_select {had[0]} to finish it the same way, or start a new run folder.")
         os.environ["FIX_VAL_SELECT"] = a.val_select  # read by fix_detector.detector_step in the round process
         sh([py, "-u", os.path.join(HERE, "fix_round.py"), "--run_dir", run, "--rounds", str(a.rounds - done),
             "--adv_coef", str(a.adv_coef), "--cheater_steps", str(a.cheater_steps),

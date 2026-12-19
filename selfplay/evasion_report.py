@@ -13,7 +13,8 @@ For every player it reports, with intervals from resampling games:
   - for every detector, games-per-player n and false-flag rate: the share of such players caught.
     The cutoff comes from honest calibration games and the false-flag rate is measured on other
     honest games (partb_stats.catch_at_fpr). A rate the calibration games cannot resolve is
-    marked, not hidden.
+    marked, not hidden: 200,000 calibration games resolve 1% up to 200 games per player and 0.1%
+    up to 20. 0.01% is printed but never resolved at that size.
 Two baselines need no trained detector or cheater and are always added:
   - detectors "perf_steps" (flag fast players) and "perf_reward" (flag high scorers);
   - the mixing cheater: plays the full cheat in a share p of games and honest play in the rest.
@@ -104,12 +105,14 @@ def main() -> None:
     notes = []
 
     steps, reward = sc.pop("steps"), sc.pop("reward")
+    scored_by_detector = set().union(*[set(rows) for rows in sc.values()]) if sc else set()
     sc["perf_steps"] = {p: -v for p, v in steps.items()}
     sc["perf_reward"] = dict(reward)
 
     # Honest calibration and test games. Old score files have one honest set: split it in two
     # halves and say so, because 1,000 games cannot support 20-game groups without repeats.
     provisional = False
+    ap_honest: dict[str, np.ndarray] = {}  # the honest games AP is taken against, in board order
     for det, rows in sc.items():
         if a.honest_cal not in rows or a.honest_test not in rows:
             if "honest" not in rows:
@@ -117,7 +120,10 @@ def main() -> None:
             h = rows["honest"]
             perm = np.random.default_rng(12345).permutation(h.size)  # same split for every detector
             rows[a.honest_cal], rows[a.honest_test] = h[perm[: h.size // 2]], h[perm[h.size // 2:]]
+            ap_honest[det] = h  # AP keeps the whole honest set, as every earlier number did
             provisional = True
+        else:
+            ap_honest[det] = rows[a.honest_test]
     if provisional:
         notes.append("One honest set was split in two halves for calibration and test. Groups are drawn with repeats "
                      "and strict false-flag rates are not resolved. Provisional until fresh games are scored.")
@@ -129,18 +135,34 @@ def main() -> None:
 
     honest_names = {a.honest_cal, a.honest_test, "honest"}
     players = sorted(p for p in steps if p not in honest_names)
-    scored = set().union(*[set(rows) for rows in sc.values()]) - honest_names
+    scored = scored_by_detector - honest_names
     for p in sorted(scored - set(players)):
         notes.append(f"{p} has scores but no step counts, so it is left out of the tables.")
     for p in sorted(set(players) - scored):
-        notes.append(f"{p} has step counts but no detector scored it.")
-    trained = {k: v.split(",") for k, v in (item.split("=", 1) for item in a.trained_against)}
+        notes.append(f"{p} has step counts but no detector scored it. Only the two performance rows apply to it.")
+    trained = {}
+    for item in a.trained_against:
+        if "=" not in item:
+            raise SystemExit(f"--trained_against wants player=detector[,detector], got {item!r}")
+        k, v = item.split("=", 1)
+        if k not in players:
+            raise SystemExit(f"--trained_against names player {k!r}; players are {players}")
+        bad = [d for d in v.split(",") if d not in sc]
+        if bad:
+            raise SystemExit(f"--trained_against names detector(s) {bad}; detectors are {sorted(sc)}")
+        trained[k] = v.split(",")
+    for p in a.honest_like:
+        if p not in players:
+            raise SystemExit(f"--honest_like names player {p!r}; players are {players}")
 
     out = {
         "made_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "source": a.scores or a.from_leak,
         "games": {p: int(v.size) for p, v in steps.items()}, "detectors": sorted(sc), "notes": notes,
         "definitions": {
             "caught": "share of players flagged when judged on the mean score of n of their games, cutoff from honest calibration games",
+            "caught_interval": "2.5 to 97.5 percentile over resampled groups; null where groups had to be drawn with repeats (too few games), and then the cell is rough",
+            "cutoff_resolved": "true only when the calibration groups are independent and at least 10 of them lie above the cutoff",
+            "ap_per_game": "average precision, the player's games against the same number of honest test games (the first ones, which are the same boards when both sets come from fresh_games.py or leak_test.py)",
             "edge_kept": "(honest - player) / (honest - full cheater), in steps saved (primary) and in reward",
             "mixing": "a cheater who plays the full cheat in a share p of games; edge kept = p",
         },
@@ -174,10 +196,13 @@ def main() -> None:
         for det in sorted(sc):
             if p not in sc[det]:
                 continue
-            y = np.r_[np.ones(sc[det][p].size), np.zeros(sc[det][a.honest_test].size)]
-            s = np.r_[sc[det][p], sc[det][a.honest_test]]
-            row["detectors"][det] = {"ap_per_game": round(PS.average_precision(y, s), 4),
-                                     "auroc_per_game": round(PS.auroc(sc[det][p], sc[det][a.honest_test]), 4),
+            # Equal numbers of cheater and honest games, as in every earlier Part B number: AP moves
+            # with the class ratio, so 20,000 against 100,000 would not compare with 2,000 against 2,000.
+            hh = ap_honest[det][: sc[det][p].size]
+            y = np.r_[np.ones(sc[det][p].size), np.zeros(hh.size)]
+            s = np.r_[sc[det][p], hh]
+            row["detectors"][det] = {"ap_per_game": round(PS.average_precision(y, s), 4), "ap_honest_games": int(hh.size),
+                                     "auroc_per_game": round(PS.auroc(sc[det][p], ap_honest[det]), 4),
                                      "seen_in_training": det in trained.get(p, []), **table(det, sc[det][p])}
         out["players"][p] = row
         print(f"[report] {p}: steps {row['steps']}, edge kept {row['edge_kept_steps']['value']:.3f} ({time.time() - t0:.0f}s)", flush=True)
@@ -196,10 +221,11 @@ def main() -> None:
                 is_cheat = rng.random((k, n)) < share
                 g = np.where(is_cheat, rows[a.full][rng.integers(0, rows[a.full].size, (k, n))],
                              rows[a.honest_test][rng.integers(0, rows[a.honest_test].size, (k, n))]).mean(1)
+                # the same calibration groups, so the same cutoff, as the player tables above
+                gc, rep_c = PS.calibration_groups(rows[a.honest_cal], n, a.seed)
                 for f in FPRS:
-                    gc, _ = PS.group_means(rows[a.honest_cal], n, rng)
                     res[f"n{n}_fpr{f:g}"] = {"caught": round(float((g > PS.cutoff_at(gc, f)).mean()), 4),
-                                             "cutoff_resolved": bool(f * (gc.size + 1) >= 10)}
+                                             "cutoff_resolved": bool(not rep_c and f * (gc.size + 1) >= 10)}
             out["mixing"][det][f"{share:g}"] = res
 
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
@@ -210,13 +236,13 @@ def main() -> None:
 
     # A short readable table: n = 20 at 1% and 0.1%, for the detectors that matter most.
     show = [d for d in ("cnn_D0", "stat_num1", "stat_z1", "perf_steps") if d in sc] or sorted(sc)[:4]
-    print("[report] player: steps, edge kept | caught over 20 games at 1% / 0.1% per detector", flush=True)
+    print("[report] player: steps, edge kept | caught over 20 games at 1% / 0.1% per detector (? = cutoff not resolved, rough)", flush=True)
     for p, row in out["players"].items():
         cells = []
         for d in show:
             if d in row["detectors"]:
                 x, y = row["detectors"][d]["n20_fpr0.01"], row["detectors"][d]["n20_fpr0.001"]
-                cells.append(f"{d} {x['caught']:.2f}/{y['caught']:.2f}{'' if y['cutoff_resolved'] else '?'}")
+                cells.append(f"{d} {x['caught']:.2f}{'' if x['cutoff_resolved'] else '?'}/{y['caught']:.2f}{'' if y['cutoff_resolved'] else '?'}")
         print(f"[report] {p:>22}: {row['steps']:6.1f}, {row['edge_kept_steps']['value']:5.2f} | " + "  ".join(cells), flush=True)
     for n in notes:
         print(f"[report] note: {n}", flush=True)

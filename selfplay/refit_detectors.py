@@ -54,8 +54,10 @@ def main() -> None:
     ap.add_argument("--out_dir", required=True)
     ap.add_argument("--vol_root", default="", help="where Modal's /vol lives on this machine")
     ap.add_argument("--fits", type=int, default=3)
-    ap.add_argument("--epochs", type=int, default=40)
-    ap.add_argument("--pool_frac", type=float, default=0.5)
+    ap.add_argument("--epochs", type=int, default=0, help="passes per fit; default: what the run's own record says")
+    ap.add_argument("--pool_frac", type=float, default=-1.0, help="default: what the run's own record says, else 0.5")
+    ap.add_argument("--allow_plan_diff", action="store_true",
+                    help="go on although the rebuilt training plan differs from the run's own record")
     ap.add_argument("--select", nargs="+", choices=["mix", "own"], default=["mix", "own"])
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--cut", type=int, default=0, help="trial runs: at most this many games per file and 2 passes")
@@ -71,7 +73,19 @@ def main() -> None:
     by = {c["name"]: c for c in lg["cheaters"]}
     honest, pure = lg["honest"], by["pure"]
     rounds = sorted(c["round"] for c in lg["cheaters"] if c["name"].startswith("C") and c.get("round") and "train" in c["data"])
+    rec = {d["name"]: d.get("train") or {} for d in lg.get("detectors", [])}
+    said = {r["epochs_run"] for r in rec.values() if "epochs_run" in r}
+    if not a.epochs:
+        if len(said) > 1:
+            raise SystemExit(f"the run's detectors ran different numbers of passes ({sorted(said)}); pass --epochs")
+        a.epochs = said.pop() if said else 40
+    fracs = {r["pool_frac"] for r in rec.values() if "pool_frac" in r}
+    if a.pool_frac < 0:
+        if len(fracs) > 1:
+            raise SystemExit(f"the run's detectors used different pool shares ({sorted(fracs)}); pass --pool_frac")
+        a.pool_frac = fracs.pop() if fracs else 0.5
     epochs = 2 if a.cut else a.epochs
+    say(f"{epochs} passes per fit, pool share {a.pool_frac}, rounds {rounds}")
 
     def cap(src: list[tuple[str, int]]) -> list[tuple[str, int]]:
         return [(p, min(k, a.cut)) for p, k in src] if a.cut else src
@@ -93,8 +107,69 @@ def main() -> None:
         if select == "mix" and n_pool:
             pv = [c for c in pool if "val" in c["data"]]
             n_val = int(round(F.rows(new["val"]) * a.pool_frac / (1 - a.pool_frac)))
-            val = [(new["val"], None)] + [(c["data"]["val"], min(F.rows(c["data"]["val"]), n_val // len(pv))) for c in pv]
+            share = [(c["data"]["val"], min(F.rows(c["data"]["val"]), n_val // len(pv))) for c in pv] if pv else []
+            share = [(p, n) for p, n in share if n > 0]
+            if share:
+                val = [(new["val"], None)] + share
         return F.spread(F.train_files(honest), sum(x for _, x in cheat)), cheat, val
+
+    # The rebuilt plan must be the plan the run itself recorded, file for file and count for count.
+    # (The record keeps Modal's /vol paths; remap_league has already turned those into local ones.)
+    diffs = []
+    for k in [0] + rounds:
+        r = rec.get(f"D{k}", {})
+        if "cheater_files" not in r:
+            diffs.append(f"D{k}: the run kept no record of its training files, so the plan could not be compared")
+            continue
+        hon, cheat, _ = plan(k, "own")
+        if [[p, n] for p, n in cheat] != [list(x) for x in r["cheater_files"]]:
+            diffs.append(f"D{k}: cheater side differs. rebuilt {cheat} / recorded {r['cheater_files']}")
+        if [[p, n] for p, n in hon] != [list(x) for x in r["honest_files"]]:
+            diffs.append(f"D{k}: honest side differs. rebuilt {hon} / recorded {r['honest_files']}")
+    for d in diffs:
+        say(f"plan check: {d}")
+    if any("differs" in d for d in diffs) and not a.allow_plan_diff:
+        raise SystemExit("the rebuilt training plan is not the one this run used; nothing was fitted. "
+                         "See the lines above, or pass --allow_plan_diff to go on anyway.")
+    if not diffs:
+        say("plan check: the rebuilt training files equal the run's own record for every detector")
+
+    # Test sets first, so a missing or mislabelled file stops the run before any fitting.
+    # "Unseen" means no detector of this run trained on that cheater. unseen_test.py's own list says
+    # which those are (groups new and other_run); its data folder also holds check_pure, a copy of
+    # the plain cheater every detector trained on, which must never be counted as unseen.
+    sets = {c["name"]: c["data"]["test"] for c in lg["cheaters"] if "test" in c["data"]}
+    unseen = []
+    if a.unseen_dir:
+        mpath = os.path.join(a.unseen_dir, "unseen_metrics.json")
+        if os.path.exists(mpath):
+            with open(mpath) as f:
+                listed = PS.remap_league(json.load(f)["cheaters"], a.vol_root)
+            found = [(n, c["test"]) for n, c in listed.items() if c.get("group") in ("new", "other_run")]
+            # the folder itself moved with the copy, so new games are looked up beside the json
+            found = [(n, p if os.path.exists(p) else os.path.join(a.unseen_dir, "data", os.path.basename(p))) for n, p in found]
+            say(f"unseen cheats from unseen_metrics.json: {len(found)} ({sum(1 for c in listed.values() if c.get('group') == 'new')} new, "
+                f"{sum(1 for c in listed.values() if c.get('group') == 'other_run')} from other runs)")
+        else:
+            found = []
+            for p in sorted(glob.glob(os.path.join(a.unseen_dir, "data", "*_test.npy"))):
+                n = os.path.basename(p)[: -len("_test.npy")]
+                if not n.startswith(("honest", "check_")):
+                    found.append((n, p))
+            say(f"no unseen_metrics.json in {a.unseen_dir}: took the {len(found)} game files in its data folder, "
+                "which leaves out the other runs' cheaters")
+        own_files = {os.path.realpath(p) for p in sets.values()}
+        for n, p in found:
+            if os.path.realpath(p) in own_files:
+                raise SystemExit(f"unseen cheat {n} is one of this run's own test files ({p})")
+            name = n if n not in sets else f"unseen_{n}"
+            sets[name] = p
+            unseen.append(name)
+        if not unseen:
+            raise SystemExit(f"no unseen cheat test games found under {a.unseen_dir}")
+    missing = [p for p in list(sets.values()) + [honest["data"]["test"]] if not os.path.exists(p)]
+    if missing:
+        raise SystemExit(f"test files not found: {missing}")
 
     fits_dir = os.path.join(a.out_dir, "fits")
     os.makedirs(fits_dir, exist_ok=True)
@@ -116,25 +191,13 @@ def main() -> None:
                             raise SystemExit(f"{out} was fitted with another plan; use a new --out_dir")
                 else:
                     info = F.fit(cap(hon), cap(cheat), honest["data"]["val"], val, out, grid, epochs, want["seed"], a.threads,
-                                 f"{name} fit {i}")
+                                 f"{name} fit {i}", balance_val=not isinstance(val, str))
                     with open(side + ".tmp", "w") as f:
                         json.dump({"plan": want, "train": info}, f, indent=1)
                     os.replace(side + ".tmp", side)
                     say(f"{name} fit {i}: best pass {info['best_epoch'] + 1} of {epochs}, val loss {info['best_val_loss']:.4f}")
                 made[name].append(out)
 
-    # Test sets: the run's own cheaters, then the unseen cheats.
-    sets = {c["name"]: c["data"]["test"] for c in lg["cheaters"] if "test" in c["data"]}
-    unseen = []
-    if a.unseen_dir:
-        for p in sorted(glob.glob(os.path.join(a.unseen_dir, "data", "*_test.npy"))):
-            n = os.path.basename(p)[: -len("_test.npy")]
-            if n not in sets and not n.startswith("honest"):
-                sets[n] = p
-                unseen.append(n)
-    missing = [p for p in list(sets.values()) + [honest["data"]["test"]] if not os.path.exists(p)]
-    if missing:
-        raise SystemExit(f"test files not found: {missing}")
     ap_of: dict[str, list[dict[str, float]]] = {}
     for name, paths in made.items():
         ap_of[name] = []

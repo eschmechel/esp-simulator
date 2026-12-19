@@ -135,7 +135,8 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0, help="training seed: environments, torch and numpy")
     a = ap.parse_args()
     try:  # what ran, with which settings, on what (Dec 18 audit)
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+            sys.path.append(os.path.dirname(os.path.abspath(__file__)))
         import partb_stats as _PS
         _PS.write_run_config(a.out_dir, __file__, vars(a))
     except Exception as _e:  # noqa: BLE001 - the run goes on, but say so loudly
@@ -160,10 +161,15 @@ def main() -> None:
                 before = json.load(f)
         except (OSError, ValueError):
             raise SystemExit(f"[evade] {a.out_dir} has checkpoints but no readable train.json; not picking up")
-        diff = {k: (before.get(k, 0 if k == "seed" else None), v) for k, v in settings.items()
-                if before.get(k, 0 if k == "seed" else None) != v}
+        # Only what defines the experiment is compared. --steps may be raised to train longer, and
+        # --init is a path, which is spelled differently on Modal (/vol/...) and on the homelab.
+        diff = {k: (before.get(k, 0 if k == "seed" else None), settings[k]) for k in ("coef", "power", "num_envs", "seed")
+                if before.get(k, 0 if k == "seed" else None) != settings[k]}
         if diff:
             raise SystemExit(f"[evade] settings differ from the run in {a.out_dir} (saved, asked): {diff}; not picking up")
+        for k in ("init", "steps"):
+            if before.get(k) != settings[k]:
+                print(f"[evade] note: --{k} was {before.get(k)!r} when this run began and is {settings[k]!r} now", flush=True)
     # Seed 0 keeps the env seeds of the runs before the audit. Other seeds get their own block.
     base = unseen_train.TRAIN_SEED + 500_000 + a.seed * 10_000
     seed = base if ckpt is None else base + 1_000 + done // 1000
@@ -230,7 +236,7 @@ def main() -> None:
             total_timesteps=remaining,
             # just past a rollout's end, so a pick-up loses a few steps per env and not a whole rollout
             callback=CallbackList([CheckpointCallback(
-                save_freq=max(1, (a.save_every // a.num_envs // model.n_steps) * model.n_steps + 1), save_path=a.out_dir), Watch()]),
+                save_freq=max(1, a.save_every // a.num_envs // model.n_steps) * model.n_steps + 1, save_path=a.out_dir), Watch()]),
             reset_num_timesteps=ckpt is None,
         )
         model.save(os.path.join(a.out_dir, f"rl_model_{model.num_timesteps}_steps"))

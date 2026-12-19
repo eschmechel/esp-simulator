@@ -105,7 +105,8 @@ def main() -> None:
     ap.add_argument("--reps", type=int, default=1000)
     a = ap.parse_args()
     try:  # what ran, with which settings, on what (Dec 18 audit)
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+            sys.path.append(os.path.dirname(os.path.abspath(__file__)))
         import partb_stats as _PS
         _PS.write_run_config(a.out_dir, __file__, vars(a))
     except Exception as _e:  # noqa: BLE001 - the run goes on, but say so loudly

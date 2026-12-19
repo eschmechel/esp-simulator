@@ -50,7 +50,7 @@ def take(sources: list[tuple[str, int | None]]) -> torch.Tensor:
     xs = []
     for path, n in sources:
         d = np.load(path, mmap_mode="r")
-        xs.append(torch.from_numpy(np.asarray(d[:n] if n else d).astype(np.float32)))
+        xs.append(torch.from_numpy(np.asarray(d if n is None else d[:n]).astype(np.float32)))  # None = the whole file
     return torch.cat(xs)
 
 
@@ -67,13 +67,16 @@ def turn_flip(xb: torch.Tensor) -> torch.Tensor:
 
 
 def fit(honest: list, cheat: list, val_honest: str, val_cheat, out_path: str, grid: int,
-        epochs: int, seed: int, threads: int, label: str) -> dict:
+        epochs: int, seed: int, threads: int, label: str, balance_val: bool = False) -> dict:
     """Train one detector from a fresh start and save the pass with the lowest validation loss.
 
     `honest` and `cheat` are lists of (file, number of games). `val_cheat` is one file, or a list
     of (file, number of games) when the validation cheaters should be a mix (Dec 18 audit: a
-    detector trained on several cheaters must not pick its best pass on one of them alone). The
-    validation loss weights the two classes equally, so a larger cheater side does not tilt it.
+    detector trained on several cheaters must not pick its best pass on one of them alone). With
+    `balance_val` the validation loss weights the two classes equally, so a larger cheater side
+    does not tilt it; detector_step asks for that when it validates on a mix. It is off by default
+    so that every other caller (sweep_test, narrow_test, diverse_group, D0, --val_select own)
+    picks its best pass exactly as it did before the audit.
     The saved file is a plain {"state_dict": ...}, which train_adversarial_agent.py and
     selfplay.common both load.
     """
@@ -87,7 +90,7 @@ def fit(honest: list, cheat: list, val_honest: str, val_cheat, out_path: str, gr
     val_cheat_src = [(val_cheat, None)] if isinstance(val_cheat, str) else list(val_cheat)
     xvh, xvc = take([(val_honest, None)]), take(val_cheat_src)
     xv, yv = torch.cat([xvh, xvc]), torch.cat([torch.zeros(len(xvh)), torch.ones(len(xvc))])
-    wv = torch.where(yv > 0, torch.tensor(len(xvh) / len(xvc)), torch.tensor(1.0))
+    wv = torch.where(yv > 0, torch.tensor(len(xvh) / len(xvc)), torch.tensor(1.0)) if balance_val else None
     net = ItemFarmAntiCheater(grid_size=grid, features_dim=64)
     opt = torch.optim.Adam(net.parameters(), lr=RECIPE["lr"], weight_decay=RECIPE["weight_decay"])
     bs, n = min(RECIPE["batch"], len(x)), len(x)
@@ -107,8 +110,11 @@ def fit(honest: list, cheat: list, val_honest: str, val_cheat, out_path: str, gr
             cnt += len(b)
         net.eval()
         with torch.no_grad():
-            vl = float((nn.functional.binary_cross_entropy_with_logits(
-                torch.cat([net(xv[i:i + 2048]) for i in range(0, len(xv), 2048)]), yv, reduction="none") * wv).sum() / wv.sum())
+            logits = torch.cat([net(xv[i:i + 2048]) for i in range(0, len(xv), 2048)])
+            if wv is None:  # the pre-audit expression, kept as it was
+                vl = float(nn.functional.binary_cross_entropy_with_logits(logits, yv))
+            else:
+                vl = float((nn.functional.binary_cross_entropy_with_logits(logits, yv, reduction="none") * wv).sum() / wv.sum())
         tr_curve.append(round(tot / cnt, 4))
         va_curve.append(round(vl, 4))
         if vl < best[0]:
@@ -125,7 +131,8 @@ def fit(honest: list, cheat: list, val_honest: str, val_cheat, out_path: str, gr
         "games_honest": len(xh), "games_cheater": len(xc), "recipe": dict(RECIPE, passes=epochs),
         "honest_files": [[p, k] for p, k in honest], "cheater_files": [[p, k] for p, k in cheat],
         "val_honest_file": val_honest, "val_cheater_files": [[p, k] for p, k in val_cheat_src],
-        "val_games_honest": len(xvh), "val_games_cheater": len(xvc), "torch_seed": seed,
+        "val_games_honest": len(xvh), "val_games_cheater": len(xvc), "val_classes_balanced": bool(balance_val),
+        "torch_seed": seed,
     }
 
 
@@ -161,11 +168,16 @@ def detector_step(league, run_dir, k, new_data, args, log):
     if val_select == "mix" and n_pool:
         pool_val = [c for c in pool if "val" in c["data"]]
         n_val_pool = int(round(rows(new_data["val"]) * args.pool_frac / (1 - args.pool_frac)))
-        val_cheat = [(new_data["val"], None)] + [(c["data"]["val"], min(rows(c["data"]["val"]), n_val_pool // len(pool_val)))
-                                                  for c in pool_val]
+        share = [(c["data"]["val"], min(rows(c["data"]["val"]), n_val_pool // len(pool_val))) for c in pool_val] if pool_val else []
+        share = [(p, n) for p, n in share if n > 0]
+        if share:
+            val_cheat = [(new_data["val"], None)] + share
+    mixed = not isinstance(val_cheat, str)
     info = fit(honest, cheat, league["honest"]["data"]["val"], val_cheat, out, league["env"]["grid_size"],
-               args.det_max_epochs, args.seed * 1000 + k, int(os.environ.get("FIX_DET_THREADS", "8")), f"D{k}")
-    info["val_select"] = val_select
+               args.det_max_epochs, args.seed * 1000 + k, int(os.environ.get("FIX_DET_THREADS", "8")), f"D{k}",
+               balance_val=mixed)
+    info["val_select"] = val_select if mixed or val_select == "own" else "own (no pool validation games, so mix fell back)"
+    info["val_select_asked"] = val_select
     info["pool"] = [c["name"] for c in pool]
     info["pool_frac"] = args.pool_frac
     log(f"detector D{k}: best pass {info['best_epoch'] + 1} of {info['epochs_run']}, val loss {info['best_val_loss']:.4f}, "

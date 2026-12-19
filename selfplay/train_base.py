@@ -9,9 +9,16 @@ command-line options. Two differences, both for cloud containers that can be rep
 - checkpoints go to a fixed folder, `<log_dir>/<log_name>/`, with no run-id suffix;
 - if that folder already holds a checkpoint, training continues from the newest one until
   `--num_timesteps` in total. The environments are re-seeded on resume so the run does not
-  replay the grids it started with. Every start is written to `progress.json` and
-  `run_config.json` in that folder, and a folder with a record but no readable checkpoint
-  refuses to start over (Dec 18 audit).
+  replay the grids it started with.
+
+Added in the Dec 18 audit. Every start and every finished save is written to `progress.json`
+(and the start to `run_config/`) in that folder. A folder whose record says a checkpoint was
+saved, but where no readable checkpoint is in view, refuses to start over (exit 75) unless
+`--allow_fresh` is passed. A resume refuses when `--seed`, `--cheater` or a PPO setting differs
+from what the folder was trained with. `--align_checkpoints` moves saves to just after a
+rollout's update, so a resume loses a few steps per environment, not most of a rollout; it is
+off by default because it changes the step counts in checkpoint names (25000 becomes 24577 per
+environment), which the Modal watcher reads as exact multiples of 1.6M.
 
     PYTHONPATH=scripts/grid_world python -m selfplay.train_base --cheater --accelerator gpu \
         --num_processes 64 --num_timesteps 32800000 --checkpoint_freq 25000 \
@@ -74,6 +81,34 @@ def read_progress(save_dir: str) -> dict:
         return {"segments": []}
 
 
+def saved_setting(ckpt: str, key: str):
+    """A setting as the checkpoint itself stores it. `load(..., env=...)` overwrites n_envs with
+    the new env's, so that one can only be compared before loading."""
+    try:
+        with zipfile.ZipFile(ckpt) as z, z.open("data") as f:
+            return json.load(f).get(key)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+class RecordedCheckpoints(CheckpointCallback):
+    """CheckpointCallback that also notes each finished save in progress.json, so a later start
+    can tell "nothing was ever saved here" from "the saved files are not in view"."""
+
+    def __init__(self, *args, on_save=None, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._on_save = on_save
+
+    def _on_step(self) -> bool:
+        out = super()._on_step()
+        if self._on_save is not None and self.n_calls % self.save_freq == 0:
+            try:
+                self._on_save(int(self.num_timesteps))
+            except Exception as e:  # noqa: BLE001 - a missed note must never stop training
+                print(f"[train_base] could not note the save in progress.json: {e!r}", flush=True)
+        return out
+
+
 def write_progress(save_dir: str, prog: dict) -> None:
     path = os.path.join(save_dir, "progress.json")
     with open(path + ".tmp", "w") as f:
@@ -89,21 +124,38 @@ def main(args: argparse.Namespace) -> None:
     os.makedirs(save_dir, exist_ok=True)
     ckpt, done = latest_checkpoint(save_dir)
     prog = read_progress(save_dir)
-    known = max([s.get("start_steps", 0) for s in prog["segments"]] + [0])
+    # The furthest point this folder is known to have saved: a start from a checkpoint, a noted
+    # save, or a finished run.
+    known = max([max(s.get("start_steps", 0), s.get("saved_steps", 0), s.get("end_steps", 0)) for s in prog["segments"]] + [0])
     leftovers = glob.glob(os.path.join(save_dir, "rl_model_*_steps.zip"))
-    if ckpt is None and not args.allow_fresh and (known > 0 or leftovers):
-        # Dec 18 audit: a folder that has trained past a checkpoint before, or that holds checkpoint
-        # files this machine cannot read, must not quietly start a second run from zero in the same
-        # place (storage not yet in view, or files moved). A folder whose earlier starts all died
-        # before their first checkpoint has nothing to lose and starts over.
-        print(f"[train_base] {save_dir} has {len(leftovers)} checkpoint file(s) and a record of training up to "
-              f"{known} steps, but no readable checkpoint. Not starting from zero. Pass --allow_fresh to do that on purpose.",
-              flush=True)
-        sys.exit(75)
+    if ckpt is None and (known > 0 or leftovers):
+        # Dec 18 audit: a folder that has saved a checkpoint before must not quietly start a second
+        # run from zero in the same place (storage not yet in view, or files moved). Nor must a
+        # folder with checkpoint files and no record at all. A folder whose recorded starts all
+        # died before a save finished has nothing to lose: it starts over, and a half-written
+        # first checkpoint does not block it.
+        if args.allow_fresh:
+            print(f"[train_base] --allow_fresh: starting from zero in {save_dir}; the earlier record is kept under 'earlier'", flush=True)
+            prog = {"segments": [], "earlier": prog.get("earlier", []) + [prog["segments"]]}
+            known = 0
+        elif known > 0 or not prog["segments"]:
+            print(f"[train_base] {save_dir} has {len(leftovers)} checkpoint file(s) and a record of saves up to "
+                  f"{known} steps, but no readable checkpoint. Not starting from zero. Pass --allow_fresh to do that on purpose.",
+                  flush=True)
+            sys.exit(75)
     if ckpt is not None and done < known:
-        print(f"[train_base] newest readable checkpoint is at {done} steps but an earlier start began at {known}. "
+        print(f"[train_base] newest readable checkpoint is at {done} steps but this folder is on record at {known}. "
               "Storage may be out of date. Not going back.", flush=True)
         sys.exit(75)
+    if ckpt is not None and prog["segments"]:
+        last = prog["segments"][-1]
+        for name, mine in (("seed", int(args.seed)), ("cheater", bool(args.cheater))):
+            if name in last and last[name] != mine:
+                raise SystemExit(f"[train_base] --{name} {mine} differs from this folder's earlier start ({last[name]}); not resuming")
+    if ckpt is not None:
+        n_saved = saved_setting(ckpt, "n_envs")
+        if n_saved is not None and int(n_saved) != args.num_processes:
+            raise SystemExit(f"[train_base] --num_processes {args.num_processes} differs from the checkpoint's {n_saved}; not resuming")
     if done >= args.num_timesteps:
         print(f"[train_base] already at {done} steps, nothing to do")
         return
@@ -139,7 +191,8 @@ def main(args: argparse.Namespace) -> None:
         model.tensorboard_log = args.log_dir
         model.verbose = 1
         # The checkpoint carries its own settings. Say so if the command line disagrees.
-        for name, mine, theirs in [("n_steps", args.n_steps, model.n_steps), ("num_processes", args.num_processes, model.n_envs),
+        # (num_processes is compared above, before the load replaces the saved value.)
+        for name, mine, theirs in [("n_steps", args.n_steps, model.n_steps),
                                    ("batch_size", args.batch_size, model.batch_size), ("num_epochs", args.num_epochs, model.n_epochs),
                                    ("gamma", args.gamma, model.gamma), ("ent_coef", args.ent_coef, model.ent_coef)]:
             if mine != theirs:
@@ -149,8 +202,10 @@ def main(args: argparse.Namespace) -> None:
     # saved), and a save on the last step of a rollout loses the whole rollout, because the save
     # happens before the update. A save just past a rollout's end loses only the few steps since
     # (the save point drifts one step further into the rollout with every save).
+    # Off by default: it changes the step counts in checkpoint names, and the loss it avoids is
+    # at most one rollout (131,072 steps at 64 x 2048) per resume.
     save_freq = args.checkpoint_freq
-    if save_freq > args.n_steps and save_freq % args.n_steps != 1:
+    if args.align_checkpoints and save_freq >= args.n_steps and save_freq % args.n_steps != 1:
         save_freq = (save_freq // args.n_steps) * args.n_steps + 1
         print(f"[train_base] checkpoint every {save_freq} steps per env (asked {args.checkpoint_freq}), "
               "so a resume loses a few steps per env, not a rollout")
@@ -162,15 +217,20 @@ def main(args: argparse.Namespace) -> None:
     })
     write_progress(save_dir, prog)
     try:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+            sys.path.append(os.path.dirname(os.path.abspath(__file__)))
         import partb_stats as _PS
         _PS.write_run_config(save_dir, __file__, vars(args), {"start_steps": int(done), "env_seed": int(env_seed)})
     except Exception as _e:  # noqa: BLE001 - the run goes on, but say so loudly
         print(f"[run_config] NOT WRITTEN: {_e!r}", flush=True)
 
+    def note_save(steps: int) -> None:
+        prog["segments"][-1]["saved_steps"] = steps
+        write_progress(save_dir, prog)
+
     model.learn(
         total_timesteps=args.num_timesteps - model.num_timesteps,
-        callback=CheckpointCallback(save_freq=save_freq, save_path=save_dir),
+        callback=RecordedCheckpoints(save_freq=save_freq, save_path=save_dir, on_save=note_save),
         tb_log_name=args.log_name,
         reset_num_timesteps=ckpt is None,
     )
@@ -186,7 +246,9 @@ def get_args() -> argparse.Namespace:
     parser.add_argument("--accelerator", type=str, default="auto", help="training accelerator")
     parser.add_argument("--seed", type=int, default=0, help="random seed")
     parser.add_argument("--allow_fresh", action="store_true",
-                        help="start from zero even though this folder has a record of an earlier start")
+                        help="start from zero even though this folder has a record of an earlier save")
+    parser.add_argument("--align_checkpoints", action="store_true",
+                        help="save just after a rollout's update (changes the step counts in checkpoint names)")
     add_argument_algorithm(parser)
     add_argument_environment(parser)
     add_argument_train_agent(parser)
